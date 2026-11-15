@@ -365,3 +365,29 @@ python3 -m src.artists                       # compare ranking rules on every pr
 The trade-off is that "best" can rank an artist highly on one song that is unusual for them. Showing the matching songs next to each artist makes that visible.
 
 **Profiles.** Eight profiles were added to `src/main.py` to cover more genre families, moods and languages: `metalhead`, `sad_songwriter`, `festival_edm`, `reggaeton_party`, `front_porch_country`, `soca_dancehall`, `smooth_rnb` and `hip_hop_gym`. The dataset has no soca genre, so `soca_dancehall` matches on dancehall and sets its numeric targets toward soca (more energy, higher valence, faster tempo). `smooth_rnb` targets the `soul` genre because Spotify's `r&b` label in this dataset mostly holds oldies and drill, while modern R&B (Frank Ocean, Alicia Keys, Ty Dolla $ign) is filed under soul. r&b songs still get related credit. `hip_hop_gym` is a workout profile for hip hop. Its targets come from the catalog's own hip hop songs: none are tagged aggressive and the most energetic is 0.85, so higher targets pulled in trip hop instead. A test checks that no two profiles share more than one top artist.
+
+## Tools (Phase 3)
+
+Three tools look up live information about a recommended artist. Each one is a single function that returns a dict and never raises. On success the dict has `"ok": True` plus the data; on failure it is `{"ok": False, "error": "..."}`. `src/lookup.py` runs all three in parallel:
+
+```bash
+python3 -m src.lookup "Kendrick Lamar" --city "Los Angeles"
+```
+
+| File | Function | What it does |
+|---|---|---|
+| `src/spotify.py` | `artist_with_top_tracks(name)` | Client-credentials auth (no user login). Finds the artist, preferring an exact name match, and returns their top tracks. |
+| `src/concerts.py` | `get_events(artist, city=, state=, postal_code=)` | SeatGeek events. Resolves the artist to a SeatGeek **performer ID** (SeatGeek's version of Ticketmaster's attraction ID) and queries by that ID. Falls back to a text search, filtered to events naming the artist, only if no performer matches. |
+| `src/setlists.py` | `setlist_with_links(artist)` | Most recent setlist.fm setlist with at least 5 songs. Each song is matched to a Spotify track, and covers are searched under the original artist. Falls back to Spotify playlists named after the artist if there's no setlist, setlist.fm fails, or fewer than 3 songs match. |
+
+**Error handling** (`src/tool_utils.py`):
+- Every request has a timeout of (5s connect, 15s read). `lookup.py` also gives the whole lookup a 60s deadline, so a hung tool is reported as timed out.
+- Expected failures (missing key, 401/403, 429, timeouts, non-JSON) become a `ToolError` with a readable message. The `@tool_result` wrapper also catches anything unexpected.
+- Error messages never include `requests` exception text, because it can contain the request URL, and SeatGeek's key is in the URL.
+- No automatic waiting on 429s: spotipy's retries are turned off, so a rate limit returns at once instead of freezing the app. setlist.fm calls are spaced 1s apart and retried once on 429.
+
+**API limits found while building this (2026-11-15):**
+- Spotify (development-mode app): `GET /artists/{id}/top-tracks` returns 403, search accepts `limit` up to 10, and artist objects have no genres or popularity. `top_tracks` tries the endpoint once, then uses a track search for `artist:"<name>"` filtered to the artist's ID. Search ranks roughly by popularity, so the results match the real top tracks closely.
+- SeatGeek: needs `SEATGEEK_CLIENT_ID` (the client ID, not the 64-character secret, which gives 403). Big touring acts often have 0 upcoming events listed. Events carry date, venue, city and a SeatGeek link; prices aren't used. Some past shows are still listed, and some listings carry placeholder dates years ahead (2031, 2032), so only the next 365 days are requested. Performer names are matched ignoring accents and "&" vs "and" (SeatGeek lists Tiësto as "Tiesto"). Across the 54 artists the 11 profiles recommend, 14 have shows in the next year. `SEATGEEK_MOCK=1` returns clearly labeled sample events without calling the API.
+
+Tests: `tests/test_tools.py` (20 tests, no network) covers the fallbacks, status-code handling, key redaction, the 429 retry, and a lookup where one tool raises and one hangs.
