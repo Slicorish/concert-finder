@@ -16,9 +16,10 @@ DEFAULT_RULE is "best". The comparison that led to it is in the README
 
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import islice
 from operator import itemgetter
 from statistics import mean
-from typing import Callable, Dict, Iterable, List, Sequence, Tuple
+from typing import Callable, Dict, Iterable, Iterator, List, Sequence, Tuple
 
 from src.recommender import _active_weights, _score, explain_song
 
@@ -50,23 +51,21 @@ def group_by_artist(scored: Iterable[Tuple[float, Dict]]) -> Dict[str, List[Tupl
     return dict(groups)
 
 
-def recommend_artists(
+def rank_artists(
     user_prefs: Dict,
     songs: Iterable[Dict],
-    k: int = MAX_ARTISTS,
     songs_per_artist: int = 2,
     rule: str = DEFAULT_RULE,
-) -> List[ArtistPick]:
+) -> Iterator[ArtistPick]:
     """
-    Returns the top k artists (3 to 5) for a profile, best first.
+    Yields every artist in the catalog for a profile, best first.
 
     Every song is scored, songs are grouped by primary artist, and each artist
     gets RANKING_RULES[rule] of their song scores. Ties are broken by the mean
-    score, then by name, so the output is deterministic. Explanations are only
-    built for the songs that are shown.
+    score, then by name, so the order is deterministic. Explanations are built
+    lazily, only for the artists the caller actually takes, so the pipeline can
+    keep walking down the list when an artist has no upcoming shows.
     """
-    if not MIN_ARTISTS <= k <= MAX_ARTISTS:
-        raise ValueError(f"k must be between {MIN_ARTISTS} and {MAX_ARTISTS}, got {k}")
     if rule not in RANKING_RULES:
         raise ValueError(f"Unknown rule '{rule}'. Choose from: {', '.join(RANKING_RULES)}")
     aggregate = RANKING_RULES[rule]
@@ -83,14 +82,25 @@ def recommend_artists(
         ),
     )
 
-    picks = []
-    for artist, entries in ranked[:k]:
+    for artist, entries in ranked:
         shown = [
             (song, score, "; ".join(explain_song(user_prefs, weights, song)) or "no strong matches")
             for score, song in entries[:songs_per_artist]
         ]
-        picks.append(ArtistPick(artist, aggregate([s for s, _ in entries]), len(entries), shown))
-    return picks
+        yield ArtistPick(artist, aggregate([s for s, _ in entries]), len(entries), shown)
+
+
+def recommend_artists(
+    user_prefs: Dict,
+    songs: Iterable[Dict],
+    k: int = MAX_ARTISTS,
+    songs_per_artist: int = 2,
+    rule: str = DEFAULT_RULE,
+) -> List[ArtistPick]:
+    """Returns the top k artists (3 to 5) for a profile, best first. See rank_artists()."""
+    if not MIN_ARTISTS <= k <= MAX_ARTISTS:
+        raise ValueError(f"k must be between {MIN_ARTISTS} and {MAX_ARTISTS}, got {k}")
+    return list(islice(rank_artists(user_prefs, songs, songs_per_artist, rule), k))
 
 
 def compare_rules(user_prefs: Dict, songs: List[Dict], k: int = MAX_ARTISTS) -> Dict[str, List[ArtistPick]]:
@@ -100,7 +110,7 @@ def compare_rules(user_prefs: Dict, songs: List[Dict], k: int = MAX_ARTISTS) -> 
 
 if __name__ == "__main__":
     # python3 -m src.artists --compare : prints best vs mean for every profile.
-    from src.main import PROFILES
+    from src.profiles import PROFILES
     from src.recommender import load_songs
 
     catalog = load_songs("data/songs.csv")

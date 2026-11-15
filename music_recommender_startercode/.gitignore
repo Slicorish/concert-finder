@@ -22,3 +22,6 @@ venv/
 
 # Raw Kaggle download (see scripts/build_songs_csv.py)
 data/raw/
+
+# Phase 4 alert state (which shows were already announced)
+data/alerts_seen.json

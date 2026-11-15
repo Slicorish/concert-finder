@@ -1,218 +1,33 @@
 """
-Command line runner for the Music Recommender Simulation.
+Command line runner for the music recommender.
 
-This file helps you quickly run and test your recommender.
+Default: the Phase 4 report. For a profile (and optional city) it prints the
+recommended artists, their upcoming concerts with SeatGeek ticket/resale
+links, their recent setlist with Spotify links, and alerts for shows it hasn't
+shown you before.
 
-You will implement the functions in recommender.py:
-- load_songs
-- score_song
-- recommend_songs
+    python3 -m src.main hip_hop_head                      # shows anywhere
+    python3 -m src.main hip_hop_head "Los Angeles" --state CA
+    python3 -m src.main hip_hop_head "Los Angeles" --agent   # Gemini picks the tool calls
+    python3 -m src.main hip_hop_head --songs              # Phase 1 top-5 songs
+    python3 -m src.main hip_hop_head --artists            # Phase 2 top-5 artists
 """
 
+import argparse
 import sys
+from pathlib import Path
+from typing import List, Optional
 
+from src.alerts import check_alerts, format_alerts
 from src.artists import recommend_artists
+from src.pipeline import DEFAULT_WANT, PipelineResult, run_pipeline
+from src.profiles import PROFILES, describe  # noqa: F401 - PROFILES is re-exported for tests
 from src.recommender import load_songs, recommend_songs
 
-# Taste profile: someone studying or coding late at night. Keys match the
-# column names in data/songs.csv so score_song can compare them directly.
-LATE_NIGHT_FOCUS = {
-    # Categorical: exact-match preferences
-    "genre": "study",   # closest Spotify genre to lofi; the dataset has no "lofi"
-    "mood": "chill",    # low energy, mid valence (see derive_mood)
-    # Numeric 0-1 targets: the ideal value for each feature
-    "energy": 0.40,            # calm, not sleepy
-    "valence": 0.58,           # emotionally neutral
-    "danceability": 0.60,      # steady beat, not made for dancing
-    "acousticness": 0.75,      # warm, organic textures
-    "speechiness": 0.04,       # lyrics would be distracting
-    "instrumentalness": 0.85,  # mostly or entirely instrumental
-    # Numeric, other scales: normalize before comparing
-    "tempo_bpm": 80,           # slow, unhurried pulse
-    "popularity": 55,          # 0-100; neither chart-topping nor obscure
-    "duration_sec": 190,       # short loops that are easy to leave on repeat
-}
-
-# Contrast profile: high-energy, vocal-heavy, fully produced. It sits opposite
-# LATE_NIGHT_FOCUS on energy, acousticness, speechiness and instrumentalness.
-HIP_HOP_HEAD = {
-    "genre": "hip hop",
-    "mood": "confident",
-    "energy": 0.80,
-    "valence": 0.58,
-    "danceability": 0.85,
-    "acousticness": 0.08,
-    "speechiness": 0.30,
-    "instrumentalness": 0.0,
-    "tempo_bpm": 92,
-    "popularity": 80,
-    "duration_sec": 215,
-}
-
-
-# Upbeat mainstream profile: bright, danceable, popular, vocal-forward.
-POP_HAPPY = {
-    "genre": "pop",
-    "mood": "happy",
-    "energy": 0.80,
-    "valence": 0.85,
-    "danceability": 0.80,
-    "acousticness": 0.20,
-    "speechiness": 0.08,
-    "instrumentalness": 0.0,
-    "tempo_bpm": 118,
-    "popularity": 85,
-    "duration_sec": 200,
-}
-
-# Phase 2 profiles: added for diversity across genre families, moods and
-# languages, so artist ranking is tested beyond pop / hip hop / study.
-
-# Loud, dark and fast: low valence, high energy, almost no acoustic sound.
-METALHEAD = {
-    "genre": "metal",
-    "mood": "aggressive",
-    "energy": 0.92,
-    "valence": 0.25,
-    "danceability": 0.40,
-    "acousticness": 0.02,
-    "speechiness": 0.08,
-    "instrumentalness": 0.10,
-    "tempo_bpm": 140,
-    "popularity": 60,
-    "duration_sec": 260,
-}
-
-# Sad acoustic songwriter: quiet, vocal-led, slow, low valence.
-SAD_SONGWRITER = {
-    "genre": "singer songwriter",
-    "mood": "sad",
-    "energy": 0.30,
-    "valence": 0.25,
-    "danceability": 0.45,
-    "acousticness": 0.80,
-    "speechiness": 0.04,
-    "instrumentalness": 0.02,
-    "tempo_bpm": 100,
-    "popularity": 65,
-    "duration_sec": 230,
-}
-
-# Club / festival electronic: euphoric, danceable, mostly instrumental.
-FESTIVAL_EDM = {
-    "genre": "edm",
-    "mood": "euphoric",
-    "energy": 0.90,
-    "valence": 0.65,
-    "danceability": 0.75,
-    "acousticness": 0.03,
-    "speechiness": 0.06,
-    "instrumentalness": 0.40,
-    "tempo_bpm": 126,
-    "popularity": 70,
-    "duration_sec": 210,
-}
-
-# Non-English, rhythm-first: reggaeton is upbeat, very danceable, mid tempo.
-REGGAETON_PARTY = {
-    "genre": "reggaeton",
-    "mood": "happy",
-    "energy": 0.72,
-    "valence": 0.70,
-    "danceability": 0.85,
-    "acousticness": 0.15,
-    "speechiness": 0.10,
-    "instrumentalness": 0.0,
-    "tempo_bpm": 95,
-    "popularity": 80,
-    "duration_sec": 200,
-}
-
-# Laid-back older styles: relaxed country with acoustic instruments.
-FRONT_PORCH_COUNTRY = {
-    "genre": "country",
-    "mood": "relaxed",
-    "energy": 0.45,
-    "valence": 0.70,
-    "danceability": 0.60,
-    "acousticness": 0.60,
-    "speechiness": 0.04,
-    "instrumentalness": 0.0,
-    "tempo_bpm": 110,
-    "popularity": 60,
-    "duration_sec": 210,
-}
-
-# Caribbean carnival: dancehall's groove with soca's high-energy, feel-good
-# drive. The dataset has no "soca" genre, so genre matches on dancehall
-# (reggae, dub and ska earn related credit) and the numeric targets lean soca:
-# more energy, higher valence and a faster tempo than typical dancehall.
-SOCA_DANCEHALL = {
-    "genre": "dancehall",
-    "mood": "euphoric",
-    "energy": 0.80,
-    "valence": 0.75,
-    "danceability": 0.80,
-    "acousticness": 0.10,
-    "speechiness": 0.10,
-    "instrumentalness": 0.0,
-    "tempo_bpm": 115,
-    "popularity": 65,
-    "duration_sec": 200,
-}
-
-# Smooth late-night R&B: mid-low energy, moody, vocal-led but not rap.
-# Genre is "soul", not "r&b": in this dataset Spotify's r-n-b label mostly
-# holds oldies (Roy Orbison, Chuck Berry) and drill, while modern R&B (Frank
-# Ocean, Alicia Keys, Ty Dolla $ign) sits under soul. r&b songs still earn
-# related credit because both are in the same RELATED_GENRES group.
-SMOOTH_RNB = {
-    "genre": "soul",
-    "mood": "chill",
-    "energy": 0.45,
-    "valence": 0.45,
-    "danceability": 0.70,
-    "acousticness": 0.25,
-    "speechiness": 0.06,
-    "instrumentalness": 0.0,
-    "tempo_bpm": 100,
-    "popularity": 70,
-    "duration_sec": 210,
-}
-
-# Hip hop for lifting: the hype end of hip hop, faster and more energetic
-# than HIP_HOP_HEAD. Targets are set from the catalog's own hip hop songs:
-# none are tagged "aggressive" and the most energetic sits at 0.85, so asking
-# for more pulled in trip hop instead. "energetic" is the hardest-hitting
-# hip hop mood the data has.
-HIP_HOP_GYM = {
-    "genre": "hip hop",
-    "mood": "energetic",
-    "energy": 0.80,
-    "valence": 0.50,
-    "danceability": 0.75,
-    "acousticness": 0.05,
-    "speechiness": 0.15,
-    "instrumentalness": 0.0,
-    "tempo_bpm": 130,
-    "popularity": 80,
-    "duration_sec": 200,
-}
-
-# Pick one from the command line: python3 -m src.main pop_happy
-PROFILES = {
-    "late_night_focus": LATE_NIGHT_FOCUS,
-    "hip_hop_head": HIP_HOP_HEAD,
-    "pop_happy": POP_HAPPY,
-    "metalhead": METALHEAD,
-    "sad_songwriter": SAD_SONGWRITER,
-    "festival_edm": FESTIVAL_EDM,
-    "reggaeton_party": REGGAETON_PARTY,
-    "front_porch_country": FRONT_PORCH_COUNTRY,
-    "soca_dancehall": SOCA_DANCEHALL,
-    "smooth_rnb": SMOOTH_RNB,
-    "hip_hop_gym": HIP_HOP_GYM,
-}
+SONGS_CSV = Path(__file__).resolve().parent.parent / "data" / "songs.csv"
+MAX_SETLIST_SONGS = 8
+MAX_TOP_TRACKS = 3
+MAX_REASONS = 4  # scoring reasons shown per artist
 
 WIDTH = 60
 BAR_LEN = 20
@@ -238,7 +53,7 @@ def print_artists(user_prefs: dict, songs: list) -> None:
     picks = recommend_artists(user_prefs, songs, k=5)
     print("=" * WIDTH)
     print(f"TOP {len(picks)} ARTISTS  ({len(songs)} songs scanned, ranked by best song)")
-    print(f"Profile: {user_prefs.get('genre', 'any genre')} / {user_prefs.get('mood', 'any mood')}")
+    print(f"Profile: {describe(user_prefs)}")
     print("=" * WIDTH)
     for rank, pick in enumerate(picks, start=1):
         print("─" * WIDTH)
@@ -249,30 +64,139 @@ def print_artists(user_prefs: dict, songs: list) -> None:
     print("─" * WIDTH)
 
 
-def main() -> None:
-    """Loads the songs and prints the top 5 songs (or artists, with --artists) for a profile."""
-    songs = load_songs("data/songs.csv")
-
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    name = args[0] if args else "late_night_focus"
-    if name not in PROFILES:
-        sys.exit(f"Unknown profile '{name}'. Choose from: {', '.join(PROFILES)}")
-    user_prefs = PROFILES[name]
-
-    if "--artists" in sys.argv:
-        print_artists(user_prefs, songs)
-        return
-
+def print_songs(user_prefs: dict, songs: list) -> None:
+    """Prints the top 5 songs for a profile (the Phase 1 view)."""
     recommendations = recommend_songs(user_prefs, songs, k=5)
-
     print("=" * WIDTH)
     print(f"TOP {len(recommendations)} RECOMMENDATIONS  ({len(songs)} songs scanned)")
-    print(f"Profile: {user_prefs.get('genre', 'any genre')} / {user_prefs.get('mood', 'any mood')}")
+    print(f"Profile: {describe(user_prefs)}")
     print("=" * WIDTH)
     for rank, (song, score, explanation) in enumerate(recommendations, start=1):
         print(format_recommendation(rank, song, score, explanation))
     print("─" * WIDTH)
 
 
+def _when(event: dict) -> str:
+    if event.get("date_tbd") or not event.get("datetime_local"):
+        return "date TBA"
+    return event["datetime_local"].replace("T", " ")[:16]
+
+
+def format_report(result: PipelineResult, alert_lines: Optional[List[str]] = None) -> str:
+    """Renders the pipeline result: alerts, then one block per artist, then skips."""
+    prefs = PROFILES.get(result.profile, {})
+    out = ["=" * WIDTH, f"{result.profile}  ·  {describe(prefs)}  ·  shows {result.location}", "=" * WIDTH]
+    if alert_lines:
+        out += alert_lines + [""]
+    if result.no_shows_found:
+        out.append(f"No upcoming shows {result.location} for the top {len(result.skipped) + len(result.reports)} "
+                   "artists checked. Here are your top artists anyway.")
+
+    for r in result.reports:
+        pick = r.pick
+        out += ["─" * WIDTH, f"#{r.rank}  {pick.artist}  (match {pick.score:.2f})"]
+        song, _, why = pick.songs[0]
+        reasons = why.split("; ")
+        why = "; ".join(reasons[:MAX_REASONS]) + (" ..." if len(reasons) > MAX_REASONS else "")
+        out.append(f"    Why: \"{song['title']}\" ({song['genre']} · {song['mood']}): {why}")
+
+        sp = r.spotify
+        if sp.get("ok"):
+            guess = "" if sp["artist"]["exact_match"] else "  (closest Spotify match)"
+            out.append(f"    Spotify: {sp['artist']['url']}{guess}")
+            tracks = ", ".join(t["name"] for t in sp["top_tracks"][:MAX_TOP_TRACKS])
+            if tracks:
+                out.append(f"    Top tracks: {tracks}")
+        else:
+            out.append(f"    Spotify: unavailable ({sp.get('error')})")
+
+        c = r.concerts
+        if not c.get("ok"):
+            out.append(f"    Concerts: lookup failed ({c.get('error')})")
+        elif not c["events"]:
+            out.append(f"    Concerts: none listed {result.location}")
+        else:
+            label = "  [SAMPLE DATA, not real shows]" if c.get("mock") else ""
+            out.append(f"    Upcoming shows ({len(c['events'])}){label}:")
+            for e in c["events"]:
+                place = ", ".join(p for p in (e.get("venue"), e.get("city"), e.get("state")) if p)
+                out.append(f"      • {_when(e)}  {place}")
+                out.append(f"          Tickets / resale (SeatGeek): {e.get('url') or 'no link'}")
+
+        sl = r.setlist
+        if not sl.get("ok"):
+            out.append(f"    Setlist: unavailable ({sl.get('error')})")
+        else:
+            s = sl.get("setlist")
+            if sl["source"] == "setlist.fm" and s:
+                out.append(f"    Recent setlist ({s['date']}, {s['venue']}, {s['city']}): {s['url']}")
+                for t in sl["tracks"][:MAX_SETLIST_SONGS]:
+                    out.append(f"      {t['song']}: {t['spotify']['url']}")
+                if len(sl["tracks"]) > MAX_SETLIST_SONGS:
+                    out.append(f"      ... {len(sl['tracks']) - MAX_SETLIST_SONGS} more on setlist.fm")
+            else:
+                out.append("    Setlist: none usable on setlist.fm; Spotify playlists instead:")
+                for p in sl["playlists"]:
+                    out.append(f"      {p['name']}: {p['url']}")
+                if not sl["playlists"]:
+                    out.append("      (none found)")
+
+    out.append("─" * WIDTH)
+    if result.skipped:
+        out.append("Skipped (checked, then moved on to the next artist):")
+        out += [f"   #{s.rank} {s.artist}: {s.reason}" for s in result.skipped]
+    return "\n".join(out)
+
+
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python3 -m src.main",
+        description="Recommend artists for a taste profile and find their concerts, setlists and tickets.",
+    )
+    parser.add_argument("profile", nargs="?", default="late_night_focus", choices=PROFILES,
+                        metavar="profile", help=f"one of: {', '.join(PROFILES)}")
+    parser.add_argument("city", nargs="?", help='optional city to find shows near, e.g. "Los Angeles"')
+    parser.add_argument("--state", help="optional two-letter US state, e.g. CA")
+    parser.add_argument("--want", type=int, default=DEFAULT_WANT, help="artists with shows to find (default 3)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--agent", action="store_true", help="let the Gemini agent choose the tool calls")
+    mode.add_argument("--songs", action="store_true", help="only print the top 5 songs")
+    mode.add_argument("--artists", action="store_true", help="only print the top 5 artists")
+    parser.add_argument("--no-alerts", action="store_true", help="don't check for or record new shows")
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[List[str]] = None) -> None:
+    """Parses the command line and prints the chosen view."""
+    args = parse_args(argv)
+    user_prefs = PROFILES[args.profile]
+    songs = load_songs(str(SONGS_CSV))
+
+    if args.songs:
+        print_songs(user_prefs, songs)
+        return
+    if args.artists:
+        print_artists(user_prefs, songs)
+        return
+    if args.agent:
+        from src.agent import TRACE_PATH, run_agent
+
+        print(f"Running the Gemini agent for {args.profile}... (this makes several API calls)\n")
+        run = run_agent(args.profile, args.city, args.state)
+        print(run.final or f"Agent failed: {run.error or run.stop_reason}")
+        print(f"\n({run.tool_calls} tool calls; trace appended to {TRACE_PATH.name} in logs/)")
+        return
+
+    print(f"Finding artists and shows for {args.profile}... (checks SeatGeek, Spotify and setlist.fm)\n")
+    result = run_pipeline(args.profile, user_prefs, songs, args.city, args.state, want=args.want)
+    alert_lines = None
+    if not args.no_alerts:
+        # Always the top 5 artists, reusing whatever the pipeline already fetched.
+        report = check_alerts(args.profile, user_prefs, songs, args.city, args.state,
+                              prefetched=result.events_by_artist)
+        alert_lines = format_alerts(report)
+    print(format_report(result, alert_lines))
+
+
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

@@ -391,3 +391,27 @@ python3 -m src.lookup "Kendrick Lamar" --city "Los Angeles"
 - SeatGeek: needs `SEATGEEK_CLIENT_ID` (the client ID, not the 64-character secret, which gives 403). Big touring acts often have 0 upcoming events listed. Events carry date, venue, city and a SeatGeek link; prices aren't used. Some past shows are still listed, and some listings carry placeholder dates years ahead (2031, 2032), so only the next 365 days are requested. Performer names are matched ignoring accents and "&" vs "and" (SeatGeek lists Tiësto as "Tiesto"). Across the 54 artists the 11 profiles recommend, 14 have shows in the next year. `SEATGEEK_MOCK=1` returns clearly labeled sample events without calling the API.
 
 Tests: `tests/test_tools.py` (20 tests, no network) covers the fallbacks, status-code handling, key redaction, the 429 retry, and a lookup where one tool raises and one hangs.
+
+## Orchestration (Phase 4)
+
+```bash
+python3 -m src.main festival_edm                          # artists, shows, setlists, ticket links, alerts
+python3 -m src.main hip_hop_head "Los Angeles" --state CA # only shows near a city
+python3 -m src.main festival_edm --agent                  # same job, Gemini chooses the tool calls
+python3 -m src.alerts hip_hop_head --city "Los Angeles"   # only the new-show alerts
+```
+
+| File | What it does |
+|---|---|
+| `src/pipeline.py` | Fixed path: rank every artist for the profile, then walk down the ranking calling `get_events`. An artist with no shows (or a failed lookup) is skipped and the next one is tried, until 3 artists with shows are found or 10 have been checked. Spotify and setlist lookups then run in parallel for the kept artists. If nobody has shows, the top 3 are shown anyway with a note. |
+| `src/agent.py` | Gemini (`GEMINI_MODEL` in `src/config.py`) with four tools: `recommend_artists_for_profile`, `find_concerts`, `get_setlist`, `get_top_tracks`. Each is a typed function with a Google-style docstring, turned into a declaration by `FunctionDeclaration.from_callable`. Automatic function calling is off; `run_agent()` runs the loop itself (max 15 model turns), so every step can be logged. |
+| `logs/agent_traces.md` | One section per agent run: the prompt, the model's thought summaries and the text it writes before each tool call, every call with its arguments, status and time, a trimmed copy of each result, and the final answer. |
+| `src/main.py` | CLI: profile plus an optional city (and `--state`). Prints alerts, then each artist with why it matches, Spotify link and top tracks, upcoming shows with their SeatGeek ticket/resale link, and the recent setlist with a Spotify link per song (or setlist playlists as a fallback), then the skipped artists. `--songs` and `--artists` keep the Phase 1 and 2 views. Profiles moved to `src/profiles.py`. |
+| `src/alerts.py` | Remembers which events each profile has already been shown (`data/alerts_seen.json`, git-ignored) and reports only new ones. Alerts always cover the profile's top 5 artists. `main.py` reuses the events the pipeline already fetched and only calls SeatGeek for top-5 artists the pipeline didn't check (usually none, since it walks the ranking from #1). `python3 -m src.alerts` runs the same check on its own. `--reset` forgets a profile's history. |
+
+**Pipeline vs agent** (`festival_edm`, no city, 2026-11-15): both returned Alesso, Tiësto and James Hype (ranks 1, 4 and 7) after skipping the same artists. The pipeline made 7 SeatGeek checks and took about 10s. The agent made 18 tool calls and took about 43s, because it checked artists in batches of five and so looked at ranks 8 to 10 even though 3 artists with shows had already been found.
+
+**Notes:**
+- "Resale link" is the SeatGeek event page, since SeatGeek is a resale marketplace. A festival or co-headline event can carry another act's name in its URL (Alesso's Dec 31 show is listed under Post Malone) because SeatGeek lists every performer on the bill.
+- The first alert check for a profile reports every listed show as new. After that, only shows that appear later are reported. Alert keys are `artist::event id`.
+- Tests: `tests/test_phase4.py` (12 tests, no network) covers the skip-to-next-artist fallback, the no-shows fallback, the alert store, and the agent loop with a scripted fake Gemini client. That includes the trace file, unknown tools, the step limit and API errors.

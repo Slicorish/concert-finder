@@ -10,11 +10,12 @@ can't hold up the others.
 """
 
 from concurrent.futures import ThreadPoolExecutor, wait
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Iterable, Optional
 
 from src import concerts, setlists, spotify
 
 DEADLINE = 60  # seconds for the whole lookup
+TOOLS = ("spotify", "concerts", "setlist")
 
 
 def look_up_artist(
@@ -22,15 +23,21 @@ def look_up_artist(
     city: Optional[str] = None,
     state: Optional[str] = None,
     deadline: float = DEADLINE,
+    tools: Iterable[str] = TOOLS,
 ) -> Dict[str, Dict]:
-    """Returns {tool name: result} for each tool; every result has an "ok" key."""
-    jobs: Dict[str, Callable[[], Dict]] = {
+    """
+    Returns {tool name: result} for each requested tool (all three by default);
+    every result has an "ok" key. The pipeline passes tools=("spotify", "setlist")
+    because it has already fetched concerts.
+    """
+    available: Dict[str, Callable[[], Dict]] = {
         "spotify": lambda: spotify.artist_with_top_tracks(artist),
         "concerts": lambda: concerts.get_events(artist, city=city, state=state),
         "setlist": lambda: setlists.setlist_with_links(artist),
     }
+    jobs = {name: available[name] for name in tools}
 
-    pool = ThreadPoolExecutor(max_workers=len(jobs))
+    pool = ThreadPoolExecutor(max_workers=max(1, len(jobs)))
     futures = {name: pool.submit(job) for name, job in jobs.items()}
     wait(futures.values(), timeout=deadline)
     # Don't wait on stragglers; their threads finish in the background.
