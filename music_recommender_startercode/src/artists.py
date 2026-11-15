@@ -4,7 +4,7 @@ Artist-level recommendations (Phase 2).
 Songs are scored with the same rule as recommend_songs(), grouped by their
 primary artist, and each artist is ranked by one number computed from their
 songs' scores. The top few artists (3 to 5) are returned with their best songs
-as evidence, which is what the Ticketmaster lookup will later search for.
+as evidence, which is what the SeatGeek lookup will later search for.
 
 Ranking rules (see RANKING_RULES):
 - "best": an artist's single highest song score.

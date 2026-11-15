@@ -324,7 +324,7 @@ Bias and unfairness start with who and what the data includes. My catalog has 23
 (114k tracks, BSD license). See the script's docstring for how to download the raw file
 into `data/raw/` (git-ignored) and rebuild.
 
-- **Subsample:** about 3,000 songs. Tracks must have popularity of at least 40, with at most 3 per artist and 30 per genre, most popular first. Popularity stands in for "popular and touring" until the Ticketmaster lookup is available.
+- **Subsample:** about 3,000 songs. Tracks must have popularity of at least 40, with at most 3 per artist and 30 per genre, most popular first. Popularity stands in for "popular and touring" until the SeatGeek lookup is available.
 - **Artists:** the raw `artists` field is split on `;`. `artist` is the primary (first) artist and `all_artists` lists everyone, separated by `|`.
 - **Genres:** Spotify slugs are normalized (`hip-hop` to `hip hop`, `r-n-b` to `r&b`). Non-music genres and mood-like playlists (comedy, kids, happy, sad, chill, party, ...) are dropped. There is no `lofi` genre; `study` is the closest.
 - **Mood:** derived from valence and energy on a 3x3 grid:
@@ -360,7 +360,7 @@ python3 -m src.artists                       # compare ranking rules on every pr
 | Average catalog songs per picked artist | 2.1 | 1.4 |
 | Overlap between the two rules' top 5 | 2 to 4 artists per profile | |
 
-"Mean" mostly rewards having fewer songs. The catalog holds at most 3 songs per artist, and an artist's other songs often fall in a different genre or mood, so any artist with more than one song gets pulled down, while a one-song artist's average equals their best. Under "mean", Kendrick Lamar was the only multi-song artist left in hip_hop_head's top 3, and pop_happy's top 5 were all one-song artists. "Best" kept well-known artists with a strong match (Kendrick Lamar, Drake, Maluma, Slipknot, Tiësto, Sean Paul). They are also the artists most likely to be touring, which matters for the Ticketmaster step. Ties are broken by mean score, then by name.
+"Mean" mostly rewards having fewer songs. The catalog holds at most 3 songs per artist, and an artist's other songs often fall in a different genre or mood, so any artist with more than one song gets pulled down, while a one-song artist's average equals their best. Under "mean", Kendrick Lamar was the only multi-song artist left in hip_hop_head's top 3, and pop_happy's top 5 were all one-song artists. "Best" kept well-known artists with a strong match (Kendrick Lamar, Drake, Maluma, Slipknot, Tiësto, Sean Paul). They are also the artists most likely to be touring, which matters for the SeatGeek step. Ties are broken by mean score, then by name.
 
 The trade-off is that "best" can rank an artist highly on one song that is unusual for them. Showing the matching songs next to each artist makes that visible.
 

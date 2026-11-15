@@ -23,7 +23,7 @@ Pipeline (deterministic, stdlib only):
   5. Subsample: keep tracks with popularity >= MIN_POPULARITY, at most
      MAX_PER_ARTIST per artist, at most MAX_PER_GENRE per genre, best first.
      Popularity is the proxy for "popular and touring" artists until the
-     Ticketmaster lookup is available.
+     SeatGeek lookup is available.
   6. Derive `mood` from valence and energy (see derive_mood).
 """
 

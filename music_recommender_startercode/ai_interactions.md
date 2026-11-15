@@ -17,11 +17,13 @@
 | 7 | 0 | Move `.env` into the project folder and add `.env` / `.cache` to `.gitignore` | Accepted | `.env` was in the outer repo and not ignored, so keys could have been committed. Verified with `git check-ignore` |
 | 8 | 0 | Develop Ticketmaster against mock data (`get_events(artist)`) while the key is pending | Accepted | Approval is outside my control; the mock lets other phases proceed |
 | 9 | 0 | Use tickets.dev instead of the official Ticketmaster portal | Rejected (AI advised against) | Unverified third-party site; the official portal is developer.ticketmaster.com and issues the real key |
-| 10 | 0 | Spotify search call as the Phase 0 check | Blocked | Credentials are valid but the API returned 403: the app owner needs an active Premium subscription. Paused; decide on Premium vs. Kaggle-only data |
+| 10 | 0 | Spotify search call as the Phase 0 check | Blocked, then resolved in Phase 2 | Credentials are valid but the API returned 403: the app owner needs an active Premium subscription. Paused; decide on Premium vs. Kaggle-only data. Resolved in Phase 2 (row 14) |
 | 11 | 0 | Put a separate Gemini key in this project instead of reusing an old one | Accepted | Separate keys can be revoked independently and don't share quota |
 | 12 | 0 | setlist.fm test call that "timed out" | Diagnosed | Not an API problem: `curl` returned 200 in 0.4s. Slow `.venv` file loads made `import requests` take ~2 min. Second run: 200 in 1.3s |
+| 13 | 2 | After I switched from Ticketmaster to SeatGeek, rename `TICKETMASTER_API_KEY` to `SEATGEEK_API_KEY` in `config.py`, `.env.example` and the docs | Accepted | My Ticketmaster developer account was never approved, so I moved to SeatGeek's API. I had already renamed the key in `.env`, but `config.py` still read the old name and would have loaded `None`. Rows 8 and 9 are kept as a record; the mock `get_events(artist)` plan carries over to SeatGeek |
+| 14 | 2 | Keep the Spotify integration rather than relying on the Kaggle data alone | Accepted | I got access to a Spotify Premium account, which cleared the 403 from row 10, and Spotify API calls now work |
 
-**Still open:** Spotify (needs Premium owner) and Ticketmaster (key pending approval). Later phases will link to `logs/agent_traces.md`.
+**Still open:** Nothing. Spotify works with a Premium account (row 14), and SeatGeek replaced Ticketmaster after the Ticketmaster developer account was never approved (row 13). Later phases will link to `logs/agent_traces.md`.
 
 ---
 
