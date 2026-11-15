@@ -337,3 +337,31 @@ into `data/raw/` (git-ignored) and rebuild.
 
   Moods are only as good as Spotify's valence and energy estimates, and the cut points are my own choice, so treat them as a coarse label.
 - **Related credit:** `RELATED_GENRES` and `RELATED_MOODS` in `src/recommender.py` were rewritten for these values. A test checks that every value in them exists in the data.
+
+---
+
+## Artist Ranking (Phase 2)
+
+`src/artists.py` turns song scores into artist recommendations. It scores every song with the same rule as `recommend_songs()`, groups the songs by primary artist, gives each artist one score, and keeps the top 3 to 5 artists (5 by default). Each artist is shown with their best 2 songs and the reasons behind those scores.
+
+```bash
+python3 -m src.main hip_hop_head --artists   # top 5 artists for a profile
+python3 -m src.artists                       # compare ranking rules on every profile
+```
+
+**Ranking rule: best song.** I compared two rules on all 11 profiles:
+
+- **best**: the artist's highest song score
+- **mean**: the average of all the artist's song scores
+
+| | best | mean |
+|---|---|---|
+| Picks with only 1 song in the catalog (out of 55) | 20 | 43 |
+| Average catalog songs per picked artist | 2.1 | 1.4 |
+| Overlap between the two rules' top 5 | 2 to 4 artists per profile | |
+
+"Mean" mostly rewards having fewer songs. The catalog holds at most 3 songs per artist, and an artist's other songs often fall in a different genre or mood, so any artist with more than one song gets pulled down, while a one-song artist's average equals their best. Under "mean", Kendrick Lamar was the only multi-song artist left in hip_hop_head's top 3, and pop_happy's top 5 were all one-song artists. "Best" kept well-known artists with a strong match (Kendrick Lamar, Drake, Maluma, Slipknot, Tiësto, Sean Paul). They are also the artists most likely to be touring, which matters for the Ticketmaster step. Ties are broken by mean score, then by name.
+
+The trade-off is that "best" can rank an artist highly on one song that is unusual for them. Showing the matching songs next to each artist makes that visible.
+
+**Profiles.** Eight profiles were added to `src/main.py` to cover more genre families, moods and languages: `metalhead`, `sad_songwriter`, `festival_edm`, `reggaeton_party`, `front_porch_country`, `soca_dancehall`, `smooth_rnb` and `hip_hop_gym`. The dataset has no soca genre, so `soca_dancehall` matches on dancehall and sets its numeric targets toward soca (more energy, higher valence, faster tempo). `smooth_rnb` targets the `soul` genre because Spotify's `r&b` label in this dataset mostly holds oldies and drill, while modern R&B (Frank Ocean, Alicia Keys, Ty Dolla $ign) is filed under soul. r&b songs still get related credit. `hip_hop_gym` is a workout profile for hip hop. Its targets come from the catalog's own hip hop songs: none are tagged aggressive and the most energetic is 0.85, so higher targets pulled in trip hop instead. A test checks that no two profiles share more than one top artist.
