@@ -20,6 +20,7 @@ from typing import List, Optional
 
 from src.alerts import check_alerts, format_alerts
 from src.artists import recommend_artists
+from src.guardrails import ProfileError, validate_profile
 from src.pipeline import DEFAULT_WANT, PipelineResult, run_pipeline
 from src.profiles import PROFILES, describe  # noqa: F401 - PROFILES is re-exported for tests
 from src.recommender import load_songs, recommend_songs
@@ -88,7 +89,10 @@ def format_report(result: PipelineResult, alert_lines: Optional[List[str]] = Non
     out = ["=" * WIDTH, f"{result.profile}  ·  {describe(prefs)}  ·  shows {result.location}", "=" * WIDTH]
     if alert_lines:
         out += alert_lines + [""]
-    if result.no_shows_found:
+    if not result.reports:
+        out.append(f"No recommended artist could be verified on Spotify, so none are shown "
+                   f"({len(result.skipped)} checked; reasons below).")
+    elif result.no_shows_found:
         out.append(f"No upcoming shows {result.location} for the top {len(result.skipped) + len(result.reports)} "
                    "artists checked. Here are your top artists anyway.")
 
@@ -171,6 +175,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     args = parse_args(argv)
     user_prefs = PROFILES[args.profile]
     songs = load_songs(str(SONGS_CSV))
+    try:
+        validate_profile(user_prefs, songs, name=args.profile)
+    except ProfileError as e:
+        print(e, file=sys.stderr)
+        sys.exit(2)
 
     if args.songs:
         print_songs(user_prefs, songs)

@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from src import concerts, config, setlists, spotify
 from src.artists import rank_artists
+from src.guardrails import ProfileError, validate_profile
 from src.profiles import PROFILES, describe
 from src.recommender import load_songs
 
@@ -61,6 +62,10 @@ def recommend_artists_for_profile(profile: str, start: int = 0, count: int = 5) 
     """
     if profile not in PROFILES:
         return {"ok": False, "error": f"Unknown profile '{profile}'. Valid: {', '.join(PROFILES)}"}
+    try:
+        validate_profile(PROFILES[profile], _songs(), name=profile)
+    except ProfileError as e:
+        return {"ok": False, "error": str(e)}
     start, count = max(0, int(start)), max(1, min(int(count), 10))
     ranking = rank_artists(PROFILES[profile], _songs())
     picks = []

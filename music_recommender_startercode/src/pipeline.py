@@ -4,23 +4,30 @@ Orchestration (Phase 4): profile -> recommender -> artists -> each tool.
 This is the fixed, non-LLM path. src/agent.py does the same job with Gemini
 choosing the tool calls, and this module is the baseline to compare it with.
 
+0. Validate the profile (Phase 5 input guardrail, src/guardrails.py). An
+   invalid profile raises ProfileError before any API call.
 1. Rank every artist for the profile (src/artists.rank_artists).
 2. Walk down that ranking, checking SeatGeek for upcoming shows (optionally
    near a city). An artist with no shows, or whose lookup fails, is skipped
    and the next artist is tried, until `want` artists with shows are found or
    `max_candidates` artists have been checked.
 3. For each kept artist, run the Spotify and setlist tools in parallel.
+4. Output guardrail (Phase 5): an artist is shown only if it resolves on
+   Spotify (src/guardrails.check_spotify). One that doesn't is skipped with
+   the reason, and the walk continues down the ranking to fill its slot.
 
-If no candidate has shows, the top `want` artists are still returned, without
-concerts, so the user gets their recommendations and setlists anyway.
+If no verified candidate has shows, the top `want` verified artists are still
+returned, without concerts, so the user gets recommendations and setlists anyway.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
 from src import concerts, lookup
 from src.artists import ArtistPick, rank_artists
+from src.guardrails import check_spotify, validate_profile
 
 DEFAULT_WANT = 3          # artists with shows to return
 DEFAULT_MAX_CANDIDATES = 10  # how far down the ranking to look for shows
@@ -93,45 +100,78 @@ def run_pipeline(
     """
     Runs the whole recommendation-to-concerts pipeline for one profile.
 
-    `events_fn` and `lookup_fn` default to the real tools and are parameters
-    so tests can pass fakes.
+    Raises guardrails.ProfileError if the profile is invalid, before any API
+    call. `events_fn` and `lookup_fn` default to the real tools and are
+    parameters so tests can pass fakes.
     """
     if want < 1 or max_candidates < want:
         raise ValueError("need 1 <= want <= max_candidates")
+    validate_profile(user_prefs, songs, name=profile)
     where = f"near {', '.join(p for p in (city, state) if p)}" if (city or state) else "in the next year"
 
-    kept: List[tuple] = []          # (rank, pick, concerts result)
-    checked: List[tuple] = []       # every (rank, pick, result), for the no-shows fallback
-    skipped: List[Skipped] = []
+    skipped: Dict[str, Skipped] = {}   # by artist, in the order they were passed over
     events_by_artist: Dict[str, List[Dict]] = {}
-
-    for rank, pick in enumerate(rank_artists(user_prefs, songs), start=1):
-        if rank > max_candidates or len(kept) == want:
-            break
-        result = events_fn(pick.artist, city=city, state=state)
-        checked.append((rank, pick, result))
-        if result.get("ok"):
-            events_by_artist[pick.artist] = result.get("events", [])
-        reason = _skip_reason(result, where)
-        if reason:
-            skipped.append(Skipped(rank, pick.artist, reason))
-        else:
-            kept.append((rank, pick, result))
-
-    no_shows = not kept
-    if no_shows:
-        # Fallback of the fallback: nobody has shows, so show the top artists
-        # anyway. They were all skipped above, so take them back out.
-        kept = checked[:want]
-        kept_names = {pick.artist for _, pick, _ in kept}
-        skipped = [s for s in skipped if s.artist not in kept_names]
 
     def enrich(entry) -> ArtistReport:
         rank, pick, concert_result = entry
         extra = lookup_fn(pick.artist, city=city, state=state, tools=("spotify", "setlist"))
         return ArtistReport(rank, pick, concert_result, extra["spotify"], extra["setlist"])
 
-    with ThreadPoolExecutor(max_workers=len(kept) or 1) as pool:
-        reports = list(pool.map(enrich, kept))
+    def verified(batch: List[tuple]) -> List[ArtistReport]:
+        """Enriches a batch in parallel; keeps only artists that resolve on Spotify."""
+        with ThreadPoolExecutor(max_workers=len(batch) or 1) as pool:
+            reports = list(pool.map(enrich, batch))
+        good = []
+        for r in reports:
+            reason = check_spotify(r.pick.artist, r.spotify)
+            if reason:
+                prior = skipped.get(r.pick.artist)
+                reason = f"{prior.reason}; {reason}" if prior else reason
+                skipped[r.pick.artist] = Skipped(r.rank, r.pick.artist, reason)
+            else:
+                good.append(r)
+        return good
 
-    return PipelineResult(profile, city, state, reports, skipped, no_shows, events_by_artist)
+    # Walk the ranking. Collect just enough artists with shows to fill the
+    # open slots, verify them on Spotify together, and repeat until `want`
+    # verified artists are found or the candidates run out.
+    candidates = enumerate(islice(rank_artists(user_prefs, songs), max_candidates), start=1)
+    checked: List[tuple] = []       # every (rank, pick, result), for the no-shows fallback
+    reports: List[ArtistReport] = []
+    exhausted = False
+    while len(reports) < want and not exhausted:
+        batch: List[tuple] = []
+        while len(batch) < want - len(reports):
+            entry = next(candidates, None)
+            if entry is None:
+                exhausted = True
+                break
+            rank, pick = entry
+            result = events_fn(pick.artist, city=city, state=state)
+            checked.append((rank, pick, result))
+            if result.get("ok"):
+                events_by_artist[pick.artist] = result.get("events", [])
+            reason = _skip_reason(result, where)
+            if reason:
+                skipped[pick.artist] = Skipped(rank, pick.artist, reason)
+            else:
+                batch.append((rank, pick, result))
+        if batch:
+            reports += verified(batch)
+
+    no_shows = not reports
+    if no_shows:
+        # Fallback of the fallback: no verified artist has shows, so show the
+        # top verified artists without concerts. Artists that already failed
+        # the Spotify check aren't retried.
+        pool = [e for e in checked if e[1].artist in skipped
+                and "Spotify" not in skipped[e[1].artist].reason]
+        while len(reports) < want and pool:
+            batch, pool = pool[:want - len(reports)], pool[want - len(reports):]
+            reports += verified(batch)
+        for r in reports:
+            skipped.pop(r.pick.artist, None)
+
+    reports.sort(key=lambda r: r.rank)
+    skipped_list = sorted(skipped.values(), key=lambda s: s.rank)
+    return PipelineResult(profile, city, state, reports, skipped_list, no_shows, events_by_artist)

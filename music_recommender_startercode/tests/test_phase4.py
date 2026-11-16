@@ -49,7 +49,7 @@ def fake_events(shows):
 def fake_lookup(artist, city=None, state=None, tools=()):
     assert "concerts" not in tools  # the pipeline must not fetch concerts twice
     return {
-        "spotify": {"ok": True, "artist": {"name": artist, "url": f"https://open.spotify.com/{artist}",
+        "spotify": {"ok": True, "artist": {"name": artist, "url": "https://open.spotify.com/artist/abc123",
                                            "exact_match": True}, "top_tracks": [{"name": "Hit", "url": "u"}]},
         "setlist": {"ok": True, "source": "playlist_fallback", "setlist": None, "tracks": [],
                     "unmatched": [], "playlists": [{"name": f"{artist} live", "url": "p"}], "notes": []},

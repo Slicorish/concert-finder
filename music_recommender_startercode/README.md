@@ -415,3 +415,27 @@ python3 -m src.alerts hip_hop_head --city "Los Angeles"   # only the new-show al
 - "Resale link" is the SeatGeek event page, since SeatGeek is a resale marketplace. A festival or co-headline event can carry another act's name in its URL (Alesso's Dec 31 show is listed under Post Malone) because SeatGeek lists every performer on the bill.
 - The first alert check for a profile reports every listed show as new. After that, only shows that appear later are reported. Alert keys are `artist::event id`.
 - Tests: `tests/test_phase4.py` (12 tests, no network) covers the skip-to-next-artist fallback, the no-shows fallback, the alert store, and the agent loop with a scripted fake Gemini client. That includes the trace file, unknown tools, the step limit and API errors.
+
+## Reliability and Guardrails (Phase 5)
+
+```bash
+python3 -m src.evaluate                                   # pass/fail summary against the live APIs
+python3 -m src.evaluate --offline                         # same checks with fakes, no keys needed
+python3 -m src.evaluate --profiles late_night_focus --out logs/x.md
+```
+
+| File | What it does |
+|---|---|
+| `src/guardrails.py` | **Input:** `validate_profile()` requires `genre` and `mood`, rejects unknown keys (with a "did you mean" hint for typos), rejects a genre or mood that no song in the catalog has, and checks every numeric target is a finite number in range (0–1 features, tempo 40–220, popularity a whole number 0–100, duration 30–1800 s). All problems are listed in one `ProfileError`. **Output:** `check_spotify()` passes an artist only if the Spotify lookup succeeded, matched the exact name (not Spotify's closest guess), and returned an `open.spotify.com/artist/...` link. |
+| `src/pipeline.py` | Validates the profile before any API call. Shows an artist only if it passes `check_spotify`. Otherwise the artist goes to "Skipped" with the reason, and the walk continues down the ranking to fill the slot. The no-shows fallback also shows only verified artists. If Spotify is down, nothing is shown and the report says why. |
+| `src/main.py`, `src/agent.py` | The CLI validates the profile before any mode runs and exits with code 2 and the message. The agent's `recommend_artists_for_profile` tool returns the validation error to the model. |
+| `src/evaluate.py` | Runs 4 profiles (`hip_hop_head`, `pop_happy`, `metalhead`, `sad_songwriter`) through the pipeline and checks: profile valid, artists found, events returned, links valid, Spotify verified. Then runs 9 input cases and 3 output cases and prints input → behavior → result for each. Exit code 0 only if everything passes. |
+
+**Results (2026-11-15):** saved in `logs/phase5_eval_live.md`, `logs/phase5_eval_live_late_night.md` and `logs/phase5_eval_offline.md`.
+- Live: 31/32. Every profile found 3 Spotify-verified artists with well-formed links (57–88 links each). The one FAIL is `hip_hop_head` "events returned": none of its top 10 artists has SeatGeek shows in the next year, so it fell back to its top 3 without concerts.
+- The output guardrail triggered on real data. Scanning the top 10 artists of all 11 profiles (107 artists) on Spotify, two did not resolve, both in `late_night_focus`: "Magn Us" resolved to *Magnus Ferrell* and "Von Von Bon" to *King Von*. Before Phase 5 these were shown with the wrong artist's link, labeled "closest Spotify match". Now ranks #1 and #3 are skipped and #2, #4 and #5 are shown.
+- The evaluation also caught a gap in the first version of the validator: `popularity: 0.85` (a 0–1 value on a 0–100 scale) was inside the range and was accepted. Popularity now has to be a whole number, and the message suggests 85.
+- Offline: 32/32.
+
+**Limits:** "links valid" checks that each link is well formed for its service and came from that service's API. It does not open the link. The Spotify guardrail covers the pipeline only. The agent's final answer is free text written by Gemini, so it isn't filtered the same way.
+- Tests: `tests/test_guardrails.py` (39 tests, no network) covers every rejection message, all 11 predefined profiles passing validation, drop-and-backfill, the no-shows fallback with an unverified artist, Spotify being down, the CLI exit code, and the offline evaluation passing.
