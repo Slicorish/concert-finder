@@ -1,4 +1,6 @@
 import csv
+import functools
+from pathlib import Path
 # import heapq  # TODO: needed for the heapq.nlargest versions noted below
 from operator import itemgetter
 from typing import Dict, Iterable, Iterator, List, Tuple
@@ -199,6 +201,18 @@ def iter_songs(csv_path: str) -> Iterator[Dict]:
                 else float(value)
                 for key, value in row.items()
             }
+
+SONGS_CSV = Path(__file__).resolve().parent.parent / "data" / "songs.csv"
+
+
+@functools.lru_cache(maxsize=1)
+def load_catalog() -> List[Dict]:
+    """
+    The project's song catalog (data/songs.csv), loaded once per process.
+    Callers share the list, so treat it as read-only.
+    """
+    return load_songs(str(SONGS_CSV))
+
 
 def load_songs(csv_path: str) -> List[Dict]:
     """

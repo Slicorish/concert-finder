@@ -15,7 +15,6 @@ trimmed copy of each result, and the final answer.
     python3 -m src.agent hip_hop_head --city "Los Angeles"
 """
 
-import functools
 import json
 import time
 from dataclasses import dataclass, field
@@ -27,7 +26,7 @@ from src import concerts, config, setlists, spotify
 from src.artists import rank_artists
 from src.guardrails import ProfileError, validate_profile
 from src.profiles import PROFILES, describe
-from src.recommender import load_songs
+from src.recommender import load_catalog
 
 ROOT = Path(__file__).resolve().parent.parent
 TRACE_PATH = ROOT / "logs" / "agent_traces.md"
@@ -37,9 +36,8 @@ MAX_CANDIDATES = 10     # how far down the ranking it may look
 TRACE_RESULT_CHARS = 1200
 
 
-@functools.lru_cache(maxsize=1)
 def _songs() -> List[Dict]:
-    return load_songs(str(ROOT / "data" / "songs.csv"))
+    return load_catalog()
 
 
 # --- Tools the model can call ------------------------------------------------

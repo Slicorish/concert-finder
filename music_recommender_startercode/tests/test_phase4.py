@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from google.genai import types
 
-from src import agent, alerts, main, pipeline
+from src import agent, alerts, fakes, main, pipeline
 from src.artists import rank_artists
 from src.profiles import PROFILES
 
@@ -32,28 +32,8 @@ def event(eid, when="2027-01-10T20:00:00", city="Los Angeles"):
             "performers": []}
 
 
-def fake_events(shows):
-    """events_fn that returns `shows[artist]` (list, or an error string)."""
-    calls = []
-
-    def events_fn(artist, city=None, state=None):
-        calls.append((artist, city, state))
-        value = shows.get(artist, [])
-        if isinstance(value, str):
-            return {"ok": False, "error": value}
-        return {"ok": True, "artist": artist, "matched_by": "performer_id", "events": value, "mock": False}
-    events_fn.calls = calls
-    return events_fn
-
-
-def fake_lookup(artist, city=None, state=None, tools=()):
-    assert "concerts" not in tools  # the pipeline must not fetch concerts twice
-    return {
-        "spotify": {"ok": True, "artist": {"name": artist, "url": "https://open.spotify.com/artist/abc123",
-                                           "exact_match": True}, "top_tracks": [{"name": "Hit", "url": "u"}]},
-        "setlist": {"ok": True, "source": "playlist_fallback", "setlist": None, "tracks": [],
-                    "unmatched": [], "playlists": [{"name": f"{artist} live", "url": "p"}], "notes": []},
-    }
+fake_events = fakes.fake_events     # dict of artist -> events list, or an error string
+fake_lookup = fakes.fake_lookup()   # every artist resolves on Spotify
 
 
 # --- pipeline ----------------------------------------------------------------
@@ -91,7 +71,7 @@ def test_report_shows_tickets_and_setlist(songs, ranking):
                                 events_fn=fake_events({ranking[0]: [event(7)]}), lookup_fn=fake_lookup)
     text = main.format_report(res)
     assert "Tickets / resale (SeatGeek): https://seatgeek.com/e/7" in text
-    assert "https://open.spotify.com/" in text and "live: p" in text
+    assert "https://open.spotify.com/artist/" in text and "This Is" in text
 
 
 # --- alerts ------------------------------------------------------------------

@@ -5,7 +5,7 @@ offline evaluation. No network.
 
 import pytest
 
-from src import evaluate, main, pipeline
+from src import evaluate, fakes, main, pipeline
 from src.guardrails import ProfileError, check_spotify, validate_profile
 from src.profiles import PROFILES
 
@@ -101,18 +101,18 @@ def test_check_spotify(result, expected):
 
 
 def test_unverified_artist_is_dropped_and_backfilled(songs, ranking):
-    lookup = evaluate.fake_lookup({ranking[1]: {"ok": False, "error": "No Spotify artist found"}})
+    lookup = fakes.fake_lookup({ranking[1]: {"ok": False, "error": "No Spotify artist found"}})
     res = pipeline.run_pipeline("pop_happy", BASE, songs, want=3,
-                                events_fn=evaluate.fake_events(ranking[:5]), lookup_fn=lookup)
+                                events_fn=fakes.fake_events(ranking[:5]), lookup_fn=lookup)
     assert [r.pick.artist for r in res.reports] == [ranking[0], ranking[2], ranking[3]]
     assert [(s.artist, "not verified on Spotify" in s.reason) for s in res.skipped] == [(ranking[1], True)]
     assert not res.no_shows_found
 
 
 def test_no_shows_fallback_only_shows_verified_artists(songs, ranking):
-    lookup = evaluate.fake_lookup({ranking[0]: sp(ranking[0], exact=False)})
+    lookup = fakes.fake_lookup({ranking[0]: sp(ranking[0], exact=False)})
     res = pipeline.run_pipeline("pop_happy", BASE, songs, want=2, max_candidates=5,
-                                events_fn=evaluate.fake_events([]), lookup_fn=lookup)
+                                events_fn=fakes.fake_events([]), lookup_fn=lookup)
     assert res.no_shows_found
     assert [r.pick.artist for r in res.reports] == ranking[1:3]
     first = res.skipped[0]
@@ -121,9 +121,9 @@ def test_no_shows_fallback_only_shows_verified_artists(songs, ranking):
 
 def test_nothing_shown_when_spotify_is_down(songs, ranking):
     down = {"ok": False, "error": "Spotify timed out"}
-    lookup = evaluate.fake_lookup({a: down for a in ranking})
+    lookup = fakes.fake_lookup({a: down for a in ranking})
     res = pipeline.run_pipeline("pop_happy", BASE, songs, want=3, max_candidates=6,
-                                events_fn=evaluate.fake_events(ranking), lookup_fn=lookup)
+                                events_fn=fakes.fake_events(ranking), lookup_fn=lookup)
     assert res.reports == [] and len(res.skipped) == 6
     assert "could be verified on Spotify" in main.format_report(res)
 
@@ -136,3 +136,33 @@ def test_offline_evaluation_passes(capsys):
     assert "FAIL" not in out
     for check in ("artists found", "events returned", "links valid", "spotify verified"):
         assert check in out
+
+
+# --- run_report / demo mode ----------------------------------------------------
+
+def test_run_report_demo_needs_no_network_and_records_nothing(monkeypatch):
+    from src import alerts, concerts, lookup
+    def boom(*a, **k):
+        raise AssertionError("real API called in demo mode")
+    monkeypatch.setattr(concerts, "get_events", boom)
+    monkeypatch.setattr(lookup, "look_up_artist", boom)
+    monkeypatch.setattr(alerts.AlertStore, "mark_seen", boom)  # demo must not record alerts
+
+    report = pipeline.run_report("metalhead", "Denver", "CO", demo=True)
+    assert report.demo and len(report.result.reports) == 3
+    assert all(r.concerts["mock"] for r in report.result.reports if r.events)
+    assert all(e["city"] == "Denver" for r in report.result.reports for e in r.events)
+    assert report.alerts is not None
+    assert pipeline.run_report("metalhead", demo=True, check_new_shows=False).alerts is None
+
+
+def test_run_report_rejects_invalid_profile(monkeypatch):
+    monkeypatch.setitem(PROFILES, "metalhead", {**PROFILES["metalhead"], "mood": "angry"})
+    with pytest.raises(ProfileError):
+        pipeline.run_report("metalhead", demo=True)
+
+
+def test_cli_demo_flag(capsys):
+    main.main(["metalhead", "--demo", "--no-alerts"])
+    out = capsys.readouterr().out
+    assert "sample data, no API calls" in out and "SAMPLE DATA" in out

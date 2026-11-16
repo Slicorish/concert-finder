@@ -439,3 +439,18 @@ python3 -m src.evaluate --profiles late_night_focus --out logs/x.md
 
 **Limits:** "links valid" checks that each link is well formed for its service and came from that service's API. It does not open the link. The Spotify guardrail covers the pipeline only. The agent's final answer is free text written by Gemini, so it isn't filtered the same way.
 - Tests: `tests/test_guardrails.py` (39 tests, no network) covers every rejection message, all 11 predefined profiles passing validation, drop-and-backfill, the no-shows fallback with an unverified artist, Spotify being down, the CLI exit code, and the offline evaluation passing.
+
+## Web App (Streamlit)
+
+```bash
+streamlit run app.py
+python3 -m src.main metalhead Denver --state CO --demo   # same sample data in the CLI
+```
+
+Pick a taste profile and an optional city and state, then press **Find concerts**. Each recommended artist gets a card showing why they match, their upcoming shows with SeatGeek ticket links, a Spotify button and top tracks, and their recent setlist. Artists that were passed over are listed in a collapsed "Why … were skipped" section. The **Top artists** and **Top songs** tabs work instantly, with no API calls.
+
+- **Demo mode** uses the sample data in `src/fakes.py`, so the app runs without API keys. It turns on automatically when the keys aren't set in `.env`. Sample shows are labeled, and alerts aren't recorded.
+- **Gemini toggle** runs the agent from Phase 4 instead of the fixed pipeline. It takes about 45 s.
+- Live results are cached for 15 minutes, so changing tabs doesn't call the APIs again.
+- The CLI and the app share one entry point, `pipeline.run_report()`, so they always show the same results. The song catalog is loaded once, by `recommender.load_catalog()`.
+- Tests: `tests/test_app.py` drives the app headlessly in demo mode with Streamlit's `AppTest`.

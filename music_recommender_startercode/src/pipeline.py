@@ -23,11 +23,14 @@ returned, without concerts, so the user gets recommendations and setlists anyway
 from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
 from src import concerts, lookup
 from src.artists import ArtistPick, rank_artists
 from src.guardrails import check_spotify, validate_profile
+
+if TYPE_CHECKING:
+    from src.alerts import AlertReport
 
 DEFAULT_WANT = 3          # artists with shows to return
 DEFAULT_MAX_CANDIDATES = 10  # how far down the ranking to look for shows
@@ -175,3 +178,43 @@ def run_pipeline(
     reports.sort(key=lambda r: r.rank)
     skipped_list = sorted(skipped.values(), key=lambda s: s.rank)
     return PipelineResult(profile, city, state, reports, skipped_list, no_shows, events_by_artist)
+
+
+@dataclass
+class Report:
+    """What the CLI and the Streamlit app show for one request."""
+    result: PipelineResult
+    alerts: Optional["AlertReport"]  # None when alerts were turned off
+    demo: bool = False
+
+
+def run_report(
+    profile: str,
+    city: Optional[str] = None,
+    state: Optional[str] = None,
+    want: int = DEFAULT_WANT,
+    check_new_shows: bool = True,
+    demo: bool = False,
+) -> Report:
+    """
+    The full request behind both front ends: validate the profile, run the
+    pipeline, then check the top 5 artists for shows not seen before (reusing
+    the events the pipeline already fetched).
+
+    demo=True swaps in the sample-data fakes from src/fakes.py, needs no API
+    keys, and doesn't record alerts as seen. Raises ProfileError for an
+    invalid profile and KeyError for an unknown profile name.
+    """
+    from src import alerts, fakes
+    from src.profiles import PROFILES
+    from src.recommender import load_catalog
+
+    prefs, songs = PROFILES[profile], load_catalog()
+    tools = {"events_fn": fakes.fake_events(), "lookup_fn": fakes.fake_lookup()} if demo else {}
+    result = run_pipeline(profile, prefs, songs, city, state, want=want, **tools)
+    alert_report = None
+    if check_new_shows:
+        events_kw = {"events_fn": tools["events_fn"]} if demo else {}
+        alert_report = alerts.check_alerts(profile, prefs, songs, city, state, mark_seen=not demo,
+                                           prefetched=result.events_by_artist, **events_kw)
+    return Report(result, alert_report, demo)

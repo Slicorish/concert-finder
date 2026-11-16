@@ -111,9 +111,9 @@ def compare_rules(user_prefs: Dict, songs: List[Dict], k: int = MAX_ARTISTS) -> 
 if __name__ == "__main__":
     # python3 -m src.artists --compare : prints best vs mean for every profile.
     from src.profiles import PROFILES
-    from src.recommender import load_songs
+    from src.recommender import load_catalog
 
-    catalog = load_songs("data/songs.csv")
+    catalog = load_catalog()
     for name, prefs in PROFILES.items():
         print(f"\n=== {name} ({prefs.get('genre', 'any genre')} / {prefs.get('mood', 'any mood')}) ===")
         results = compare_rules(prefs, catalog)

@@ -15,17 +15,15 @@ shown you before.
 
 import argparse
 import sys
-from pathlib import Path
 from typing import List, Optional
 
-from src.alerts import check_alerts, format_alerts
+from src.alerts import format_alerts
 from src.artists import recommend_artists
 from src.guardrails import ProfileError, validate_profile
-from src.pipeline import DEFAULT_WANT, PipelineResult, run_pipeline
+from src.pipeline import DEFAULT_WANT, PipelineResult, run_report
 from src.profiles import PROFILES, describe  # noqa: F401 - PROFILES is re-exported for tests
-from src.recommender import load_songs, recommend_songs
+from src.recommender import SONGS_CSV, load_catalog, load_songs, recommend_songs  # noqa: F401 - re-exported for tests
 
-SONGS_CSV = Path(__file__).resolve().parent.parent / "data" / "songs.csv"
 MAX_SETLIST_SONGS = 8
 MAX_TOP_TRACKS = 3
 MAX_REASONS = 4  # scoring reasons shown per artist
@@ -167,6 +165,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     mode.add_argument("--songs", action="store_true", help="only print the top 5 songs")
     mode.add_argument("--artists", action="store_true", help="only print the top 5 artists")
     parser.add_argument("--no-alerts", action="store_true", help="don't check for or record new shows")
+    parser.add_argument("--demo", action="store_true", help="use sample data instead of the real APIs (no keys needed)")
     return parser.parse_args(argv)
 
 
@@ -174,7 +173,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     """Parses the command line and prints the chosen view."""
     args = parse_args(argv)
     user_prefs = PROFILES[args.profile]
-    songs = load_songs(str(SONGS_CSV))
+    songs = load_catalog()
     try:
         validate_profile(user_prefs, songs, name=args.profile)
     except ProfileError as e:
@@ -196,16 +195,11 @@ def main(argv: Optional[List[str]] = None) -> None:
         print(f"\n({run.tool_calls} tool calls; trace appended to {TRACE_PATH.name} in logs/)")
         return
 
-    print(f"Finding artists and shows for {args.profile}... (checks SeatGeek, Spotify and setlist.fm)\n")
-    result = run_pipeline(args.profile, user_prefs, songs, args.city, args.state, want=args.want)
-    alert_lines = None
-    if not args.no_alerts:
-        # Always the top 5 artists, reusing whatever the pipeline already fetched.
-        report = check_alerts(args.profile, user_prefs, songs, args.city, args.state,
-                              prefetched=result.events_by_artist)
-        alert_lines = format_alerts(report)
-    print(format_report(result, alert_lines))
-
+    where = "sample data, no API calls" if args.demo else "checks SeatGeek, Spotify and setlist.fm"
+    print(f"Finding artists and shows for {args.profile}... ({where})\n")
+    report = run_report(args.profile, args.city, args.state, want=args.want,
+                        check_new_shows=not args.no_alerts, demo=args.demo)
+    print(format_report(report.result, format_alerts(report.alerts) if report.alerts else None))
 
 if __name__ == "__main__":
     main(sys.argv[1:])

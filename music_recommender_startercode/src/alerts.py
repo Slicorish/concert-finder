@@ -188,7 +188,7 @@ if __name__ == "__main__":
     import argparse
 
     from src.profiles import PROFILES
-    from src.recommender import load_songs
+    from src.recommender import load_catalog
 
     parser = argparse.ArgumentParser(description="Check a profile's top artists for new shows.")
     parser.add_argument("profile", choices=PROFILES)
@@ -201,7 +201,7 @@ if __name__ == "__main__":
     store = AlertStore()
     if args.reset:
         store.reset(args.profile)
-    songs = load_songs(str(Path(__file__).resolve().parent.parent / "data" / "songs.csv"))
+    songs = load_catalog()
     report = check_alerts(args.profile, PROFILES[args.profile], songs, args.city, args.state,
                           top_n=args.top, store=store)
     print("\n".join(format_alerts(report)))

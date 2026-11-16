@@ -28,11 +28,11 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from src import pipeline
+from src.fakes import fake_events, fake_lookup
 from src.guardrails import ProfileError, check_spotify, validate_profile
 from src.profiles import PROFILES
-from src.recommender import load_songs
+from src.recommender import load_catalog
 
-SONGS_CSV = Path(__file__).resolve().parent.parent / "data" / "songs.csv"
 EVAL_PROFILES = ("hip_hop_head", "pop_happy", "metalhead", "sad_songwriter")
 WANT = 3
 
@@ -176,7 +176,7 @@ def output_scenarios(songs: List[Dict]) -> List[Scenario]:
     ]
     out = []
     for label, bad in cases:
-        lookup_fn = fake_lookup(bad_artists={top[0]: bad})
+        lookup_fn = fake_lookup({top[0]: bad})
         res = pipeline.run_pipeline("pop_happy", PROFILES["pop_happy"], songs, want=3,
                                     events_fn=fake_events(top), lookup_fn=lookup_fn)
         shown = [r.pick.artist for r in res.reports]
@@ -187,42 +187,6 @@ def output_scenarios(songs: List[Dict]) -> List[Scenario]:
             f"dropped #1 and backfilled with #4 ({top[3]})" if ok else "guardrail did not hold",
             f"shown: {', '.join(shown)}; skipped: {skip.reason if skip else 'none'}", ok))
     return out
-
-
-# --- offline fakes -----------------------------------------------------------
-
-def fake_events(with_shows: Optional[List[str]] = None, every: int = 2):
-    """Events tool fake: artists in `with_shows` (or every `every`-th call) have a show."""
-    state = {"n": 0}
-
-    def events_fn(artist, city=None, state_=None, **_):
-        state["n"] += 1
-        has = artist in with_shows if with_shows is not None else state["n"] % every == 1
-        slug = re.sub(r"[^a-z0-9]+", "-", artist.lower()).strip("-") or "x"
-        events = [{"id": state["n"], "title": f"{artist} Live", "datetime_local": "2027-03-01T20:00:00",
-                   "date_tbd": False, "venue": "Sample Arena", "city": city or "Chicago", "state": "IL",
-                   "country": "US", "url": f"https://seatgeek.com/{slug}-tickets/concert/{state['n']}",
-                   "performers": [artist]}] if has else []
-        return {"ok": True, "artist": artist, "matched_by": "performer_id", "events": events, "mock": True}
-    return events_fn
-
-
-def fake_lookup(bad_artists: Optional[Dict[str, Dict]] = None):
-    """Spotify + setlist fake. Artists in `bad_artists` get that Spotify result."""
-    bad_artists = bad_artists or {}
-
-    def lookup_fn(artist, city=None, state=None, tools=()):
-        sid = "".join(ch for ch in artist if ch.isalnum()) or "x"
-        spotify = bad_artists.get(artist) or {
-            "ok": True, "artist": {"name": artist, "url": f"https://open.spotify.com/artist/{sid}",
-                                   "exact_match": True},
-            "top_tracks": [{"name": "Hit", "url": f"https://open.spotify.com/track/{sid}1"}],
-            "top_tracks_source": "fake"}
-        setlist = {"ok": True, "source": "playlist_fallback", "setlist": None, "tracks": [], "unmatched": [],
-                   "playlists": [{"name": f"This Is {artist}", "url": f"https://open.spotify.com/playlist/{sid}"}],
-                   "notes": []}
-        return {"spotify": spotify, "setlist": setlist}
-    return lookup_fn
 
 
 # --- report ------------------------------------------------------------------
@@ -271,7 +235,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--out", type=Path, help="also write the report to this markdown file")
     args = parser.parse_args(argv)
 
-    songs = load_songs(str(SONGS_CSV))
+    songs = load_catalog()
     if args.offline:
         def run(*a, **k):
             k.setdefault("events_fn", fake_events())
