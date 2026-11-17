@@ -16,6 +16,8 @@
 | Reliability | No input checks (a typo was silently ignored, a bad value crashed) | Profile validation before any API call, Spotify identity check on every artist shown, and an evaluation script |
 | Interface | CLI | CLI and a Streamlit web app, including a demo mode that needs no API keys |
 
+**Architecture:** see [docs/architecture.md](docs/architecture.md) for a diagram of how a request flows from the profile through the guardrails, recommender and artist ranking to SeatGeek, Spotify and setlist.fm, plus the optional Gemini agent path.
+
 ---
 
 ## Setup
@@ -370,6 +372,22 @@ These experiments ran on VibeMatcher's original 23-song catalog, before the Kagg
 - **Weight changes barely mattered.** Moving the genre weight between 0.10 and 0.40, removing tempo and valence, or halving energy never changed any profile's #1 song. Only `pop_happy`'s #3–#5 reshuffled. With 23 songs there were few alternatives to rank, so this said more about the catalog than about the weights.
 - **Stress tests showed silent failures.** Twelve adversarial profiles showed that wrong-case labels (`"Lofi"`), unknown labels (`"k-pop"`), typo'd keys (`"enrgy"`) and an empty profile all ran without warning and gave degraded results. A genre-only profile produced four-way ties at 1.00, and a non-numeric value crashed the program. These findings led directly to Concert Finder's input guardrails.
 - **Bias.** The original catalog was tiny and uneven (14 of 17 genres had one song), so listeners with common tastes got full lists and everyone else got filler, with nothing in the output saying why. The 3,042-song catalog fixes the size problem (at most 30 songs per genre), but some biases remain. Genres and moods are still a fixed vocabulary taken from Spotify. Moods come from my own valence and energy cut points. The catalog only includes songs with popularity of at least 40, so niche artists are under-represented. And SeatGeek coverage favors big North American acts, so some profiles (e.g. `hip_hop_head` above) find no shows at all.
+
+## Reflection on AI Collaboration and System Design
+
+**How I used AI.** I used an AI coding assistant (Claude Code) throughout development, in three main ways:
+
+- **Prompting for design.** I described what I wanted the platform to do and asked for options, then picked the ones that fit. For example, when results kept showing artists with no shows near me, the assistant checked which profiles had any SeatGeek shows at all. It found that the city filter only matched exact city names and suggested searching by ZIP code and radius instead.
+- **Debugging.** When the web app kept timing out in Gemini mode, the assistant tested each service separately. SeatGeek answered in under a second, but Gemini returned `503 UNAVAILABLE` ("high demand") or hung until a 504. That showed the problem was Google's overloaded model, not my code, and that the app had no timeout to recover from it.
+- **Documentation.** I used it to condense the VibeMatcher model card for Concert Finder, update this README, and draw the [architecture diagram](docs/architecture.md).
+
+**A suggestion I accepted: the Gemini timeout fix.** The assistant added a 60-second timeout to every Gemini request, a fallback model for when the main one is overloaded, and a change so failed runs aren't cached. Before, one stuck request froze the app, and pressing the button again replayed the cached failure for 15 minutes. I kept this because it fixed a real problem I could see. A new test checks the fallback. I also accepted the ZIP code + radius search, which is now the app's default.
+
+**A suggestion I rejected and revised: the model choice.** The first fix switched to a backup model automatically, but only after the main model failed, so the app still waited up to 60 seconds on every run while Gemini was overloaded. I stopped that approach and asked to choose the model myself. Now `GEMINI_MODEL` can be set in `.env`, so I can point the agent straight at a model that's working. The automatic fallback is still there as a safety net, but I'm in control of which model runs.
+
+**Suggestions I chose not to implement.** Some suggestions were too complicated, and I didn't fully understand how they worked. I chose not to add them. If I can't explain how a part of my system works, I can't debug it or defend it, so I kept the design to pieces I understand.
+
+**What this taught me about system design.** AI was most useful when I gave it a specific problem and checked its answer against something real: a test, a live API call, or the code itself. The decisions about what the platform should do, and how much complexity it was worth, stayed with me.
 
 ## Limitations, risks and reflection
 
