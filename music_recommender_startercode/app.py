@@ -82,11 +82,17 @@ def cached_report(profile, city, state, want, check_new_shows, demo):
     return run_report(profile, city, state, want=want, check_new_shows=check_new_shows, demo=demo)
 
 
+class AgentFailed(Exception):
+    """Raised so a failed agent run isn't cached (Streamlit doesn't cache exceptions)."""
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def cached_agent(profile, city, state):
     from src.agent import run_agent
     run = run_agent(profile, city, state)
-    return run.final, run.error or run.stop_reason, run.tool_calls
+    if not run.final:
+        raise AgentFailed(run.error or run.stop_reason)
+    return run.final, run.tool_calls, run.fallback_reason
 
 
 def when(event) -> str:
@@ -232,12 +238,17 @@ with tab_concerts:
         st.info("Choose your settings, then press **Find concerts**.")
     elif use_agent:
         with st.spinner("Gemini is choosing artists and checking shows… (about 45 s)"):
-            final, status, calls = cached_agent(profile, city, state)
+            try:
+                final, calls, fallback = cached_agent(profile, city, state)
+            except AgentFailed as e:
+                final = None
+                st.error(f"The agent didn't finish: {e}. Press **Find concerts** to try again, "
+                         "or turn off the Gemini toggle to use the fixed pipeline.")
         if final:
+            if fallback:
+                st.info(f"Gemini fallback: {fallback}")
             st.markdown(final)
             st.caption(f"{calls} tool calls · trace saved to logs/agent_traces.md")
-        else:
-            st.error(f"The agent didn't finish: {status}")
     else:
         msg = "Building sample results…" if demo else "Checking SeatGeek, Spotify and setlist.fm…"
         with st.spinner(msg):

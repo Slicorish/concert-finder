@@ -186,6 +186,24 @@ def test_agent_stops_after_max_steps_and_logs_errors(tmp_path):
     assert (tmp_path / "t.md").read_text().count("## Run ") == 2
 
 
+def test_agent_falls_back_when_model_overloaded(tmp_path):
+    class Overloaded(Exception):
+        code = 503
+
+    class Busy(FakeGemini):
+        def _generate(self, model, contents, config):
+            self.requests.append(model)
+            if model == agent.config.GEMINI_MODEL:
+                raise Overloaded("This model is currently experiencing high demand")
+            return self.turns.pop(0)
+    busy = Busy([model_turn(types.Part(text="done"))])
+    busy.models = SimpleNamespace(generate_content=busy._generate)
+    run = agent.run_agent(PROFILE, client=busy, trace_path=tmp_path / "t.md")
+    assert run.final == "done" and run.model == agent.config.GEMINI_FALLBACK_MODEL
+    assert busy.requests == [agent.config.GEMINI_MODEL, agent.config.GEMINI_FALLBACK_MODEL]
+    assert "Fallback:" in (tmp_path / "t.md").read_text()
+
+
 def test_agent_tools_validate_input():
     assert not agent.call_tool("recommend_artists_for_profile", {"profile": "nope"})["ok"]
     assert not agent.call_tool("find_concerts", {"wrong_arg": 1})["ok"]

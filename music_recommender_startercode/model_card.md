@@ -1,149 +1,129 @@
-# 🎧 Model Card: Music Recommender Simulation to Concert Finder and Setlist Suggester 
+# 🎧 Model Card: Concert Finder (built on VibeMatcher 1.0)
 
-## 1. Model Name  
+## 1. Model Name
 
-**VibeMatcher 1.0**: a content-based, weighted-score music recommender.
-
----
-
-## 2. Intended Use  
-
-VibeMatcher takes a taste profile (a favorite genre, a favorite mood, and target values for things like energy, valence and tempo) and returns the 5 songs from a small catalog that best fit it, each with a score out of 1.00 and a short list of reasons.
-
-It assumes the user can describe their taste up front as one fixed profile, that a person wants songs close to those targets, and that genre and mood labels are spelled exactly as they appear in the catalog. It does not learn from listening history, skips, or other users.
-
+**Concert Finder**: a content-based artist recommender that finds upcoming concerts and recent setlists. It extends **VibeMatcher 1.0**, a weighted-score song recommender that ran on a 23-song catalog.
 
 ---
 
-## 3. How the Model Works  
+## 2. Intended Use
 
-Every song in the catalog has 11 traits the model looks at: genre, mood, energy, valence (how happy it sounds), acousticness, danceability, tempo, speechiness (how much of it is spoken word), instrumentalness (how much has no vocals), popularity, and length.
+You pick a taste profile (a favorite genre and mood, plus targets for traits such as energy, valence and tempo) and, optionally, a city. Concert Finder ranks artists from a 3,042-song catalog and, for the top 3 artists who have upcoming shows, returns:
 
-A user's profile says what they want for each trait: a favorite genre and mood, plus an ideal number for the other attributes, like tempo.
+- why the artist matches (their best-matching song and its score breakdown)
+- upcoming shows with SeatGeek ticket links
+- a Spotify link and top tracks
+- the most recent setlist from setlist.fm, with Spotify links for each song
+- alerts for shows that weren't listed the last time the profile was checked
 
-For each song, the model asks how well it fits on each trait and gives a fit between 0 and 1:
+It runs as a CLI or a Streamlit web app. A demo mode uses labeled sample data and needs no API keys.
 
-- **Genre and mood:** an exact match scores 1. If the labels are in the same "family" (for example, chill, relaxed, peaceful and focused, or pop and indie pop), the song gets half credit. Otherwise it gets 0.
-- **Everything else:** the fit is how close the song's number is to the user's ideal. A perfect hit is 1, and the further away it is, the lower the fit, down to 0.
+**Assumptions.** Taste can be described as one fixed profile, and genre and mood must come from the catalog's vocabulary (the guardrails enforce this). The system doesn't learn from listening history, skips or other users.
 
-Each trait then counts toward the final score by a different amount. Genre and mood matter most (20% each), energy is next (15%), and the rest share the remaining 45%. The song's final score is the weighted sum, so it lands between 0 and 1. If a profile leaves a trait out, that trait is skipped and the remaining weights are scaled up so they still add to 100%. The 5 highest-scoring songs are shown, along with the traits that matched well.
-
-**Changes from the starter:**
-
-- I implemented loading, scoring, ranking and explanations.
-- I extended the catalog with four extra traits (speechiness, instrumentalness, popularity, length) so the profiles can describe more than genre and energy.
-- I added "related" genre and mood families so near-misses earn partial credit instead of zero.
-- Weights were renormalized for partial profiles.
-- Explanations were only built for the top 5, to keep scoring fast.
-- A command-line runner prints each recommendation as a card with a score bar and reasons.
+**Not intended for:** buying decisions without checking the ticket site (SeatGeek is a resale marketplace and listings change daily), finding niche or local artists (see Limitations), or serving as a general-purpose music chatbot.
 
 ---
 
-## 4. Data  
+## 3. How the Model Works
 
-The catalog is `data/songs.csv`, with **23 songs** and 14 columns per song: id, title, artist, genre, mood, and nine numeric traits.
+**Song scoring (from VibeMatcher).** Each song has 11 traits. Genre and mood earn full credit for a match and half credit for a related value (for example deep house ~ edm, or sad ~ melancholic). Numeric traits score `1 − |song − target| / range`, so songs close to the target score highest. The weights sum to 1:
 
-**Genres (17):** pop, indie pop, lofi, ambient, jazz, synthwave, rock, metal, hip hop, r&b, country, reggaeton, classical, folk, edm, blues and world. Hip hop has 4 songs, lofi has 3, pop has 2, and each of the other 14 genres has exactly one.
+| genre | mood | energy | valence | speechiness | acousticness | instrumentalness | danceability | tempo | popularity | duration |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0.20 | 0.20 | 0.15 | 0.08 | 0.08 | 0.07 | 0.07 | 0.04 | 0.04 | 0.04 | 0.03 |
 
-**Moods (19):** happy, chill, intense, relaxed, moody, focused, nostalgic, confident, romantic, angry, energetic, melancholic, peaceful, euphoric, sad, uplifting, reflective, defiant, aggressive.
+**Artist ranking.** Songs are grouped by primary artist, and an artist's score is their best song's score (ties broken by mean song score, then name). "Best" beat "mean" because "mean" mostly rewarded artists with only one song in the catalog (43 of 55 picks vs 20 for "best").
 
-**What I changed:** the starter file had 10 songs and 5 numeric traits (energy, tempo, valence, danceability, acousticness). I grew it to 23 songs and added speechiness, instrumentalness, popularity and duration. The catalog now includes four hip hop tracks with different moods (confident, reflective, defiant, aggressive), so hip hop profiles have something to choose between. (That's my favorite genre)
+**Pipeline.** The fixed pipeline walks down the artist ranking and checks SeatGeek for shows. An artist with no shows is skipped and the next one is tried, until 3 artists with shows are found or 10 have been checked. Spotify and setlist.fm lookups then run in parallel. If nobody has shows, the top 3 are shown anyway with a note.
 
-**What's missing:**
+**Agent mode (optional).** A Gemini model (`gemini-3.5-flash`) does the same job but chooses which tools to call and in what order. The loop is capped at 15 model turns, and every step is logged to `logs/agent_traces.md`.
 
-- Most genres have a single song, so there is little to choose from after the first match.
-- There are no non-English-language, regional or fusion genres beyond one "world" track and one reggaeton track, and no sub-genres (for example, only one kind of rock or metal).
-- The numeric traits are hand-written estimates, not measured from audio.
-- There is no release year, language, lyrics theme, or listener data, so tastes based on era, language or lyrics can't be expressed.
-
----
-
-## 5. Strengths  
-
-**Users it serves well.** Anyone with a complete profile in a genre the catalog covers well. In testing, `late_night_focus` (lofi/focused), `hip_hop_head` and `pop_happy` all put an exact genre-and-mood match first (scores 0.99 to 1.00), and the rest of the list made sense to me.
-
-**Patterns it captures correctly.**
-
-- The related-family feature behaves as expected. A lofi listener gets jazz and ambient next (Coffee Shop Stories, Spacewalk Thoughts), a pop listener gets indie pop (Rooftop Lights), and a hip hop listener gets r&b.
-- Numeric traits separate genres that share a label. Within hip hop, the high-energy, high-speechiness "Ruff Ryders' Anthem" outranks the calmer "No Role Modelz" for the high-energy hip_hop_head profile.
-- When two songs share a genre, mood and numbers decide the order, so a "chill" lofi song ranks below the "focused" one for a focus profile.
-- Each recommendation comes with reasons ("mood match (focused) +0.20; energy close to target +0.15"), so you can see why a song ranked where it did.
+**Guardrails.**
+- *Input:* `validate_profile()` rejects unknown genres, moods or keys (with "Did you mean...?" suggestions), out-of-range or non-numeric values, and missing required keys, before any API call is made.
+- *Output:* `check_spotify()` drops any artist whose Spotify result isn't an exact name match and moves the next-ranked artist up to replace them.
+- *Tools:* every API call has a timeout, returns a dict instead of raising, and never leaks API keys in error messages.
 
 ---
 
-## 6. Limitations and Bias 
+## 4. Data
 
-1. Exact-match genre and mood dominate (0.40 of the score). A genre or mood match is worth 1.0 and anything else is worth 0 or 0.5, so staying in the user's stated genre is always the safest way to rank high. There is no diversity or novelty term, so the top 5 can't show anything outside the user's declared taste.
-2. The catalog is thin and skewed. songs.csv has 23 songs across 17 genres. Hip hop has 4, lofi 3 and pop 2, and the other 14 genres have exactly one song each. After a user's single match in one of those genres, the rest of the list is filler.
-3. Related-group credit is hand-coded and uneven. RELATED_GENRES leaves 6 genres with no relatives: country, reggaeton, classical, folk, blues and world. RELATED_MOODS leaves out moody, romantic and confident. Users of those genres and moods get all-or-nothing credit, while lofi, jazz and ambient users get a soft landing in each other's music. That reinforces a lofi-style bubble.
-4. Genre-correlated features are counted twice. Speechiness (0.08), instrumentalness (0.07) and acousticness (0.07) mostly encode genre. Mood is also correlated with energy and valence. The effective weight on "stay in your genre" is therefore well above the nominal 0.20.
-5. Scoring rewards closeness to the target, never direction. Every numeric feature scores 1 - distance, so nothing ever pulls a user toward a nearby but different sound.
-6. Arbitrary numeric ranges. A 300-second range for duration_sec penalizes long tracks such as classical (358s) and ambient (312s) whenever a user has a duration target. A high popularity target favors mainstream songs, though only at 0.04 weight.
-7. Ties are broken by CSV order. Songs listed earlier get more exposure, and nothing caps repeat artists (Neon Echo and LoRoom each appear twice).
+**Catalog:** `data/songs.csv`, 3,042 songs (104 genres, 1,941 artists), built by `scripts/build_songs_csv.py` from the Kaggle [Spotify Tracks Dataset](https://www.kaggle.com/datasets/maharshipandya/spotify-tracks-dataset) (114k tracks, BSD license). Songs need popularity of at least 40, with at most 3 songs per artist and 30 per genre. Non-music genres and mood-like playlists (comedy, kids, happy, sad, ...) were dropped.
 
-*Summary of the highest-impact weakness*
-The biggest weakness is the 40% exact-match weight on genre and mood, combined with a catalog where 14 of 17 genres have one song or fewer than a handful. In my earlier test, a {"genre": "hip hop"} profile put four hip hop songs tied at 1.00 in the top 4. The fifth was an r&b song at 0.50, from the hand-coded related group. Users never see anything outside their declared genre unless it happens to sit in a hand-picked related group. With no diversity re-ranking or exploration term, that makes a self-reinforcing filter bubble, and for the 12 single-song genres the results after #1 are arbitrary. The fix I'd try first is to lower the genre and mood weight, or add a diversity re-rank (for example, cap each genre at 2 of the top 5). 
+**Mood** isn't in the source data. It is derived from valence and energy on a 3x3 grid (for example, high energy + low valence = aggressive), producing 9 moods. The cut points are my own choice, so mood is a coarse label.
 
----
+**Live data:** Spotify (artist identity, top tracks), SeatGeek (upcoming shows, next 365 days only), setlist.fm (recent setlists).
 
-## 7. Evaluation  
+**Profiles:** 11 in `src/profiles.py`, covering hip hop, pop, edm, metal, country, reggaeton, dancehall, soul and more.
 
-**Profiles tested.** I ran three realistic profiles from `main.py` (`late_night_focus`, `hip_hop_head`, `pop_happy`) and 12 adversarial edge-case profiles meant to break the scoring: wrong-case genre (`"Lofi"`), unknown genre/mood (`"k-pop"`), a typo'd key (`"enrgy"`), an empty profile, a genre-only profile, contradictory tastes (lofi + angry + high energy), an impossible combination (loud and acoustic), a genre/mood pair that no song satisfies (pop + sad), out-of-range numbers, an ungrouped genre (country), a related-group case (jazz), and a non-numeric value (`"energy": "high"`).
+**Compared to VibeMatcher:** the original catalog had 23 hand-written songs across 17 genres, and 14 of those genres had one song each. The numbers were estimates, not real audio features.
 
-**What I looked for.** For the realistic profiles, I checked whether the top 5 matched my intuition and whether the "Why" reasons made sense. For the edge cases, I looked for silent failures (bad results with no error), scores that looked too confident, ties, and crashes.
-
-**Realistic profiles (top 5, score).**
-
-| Profile | Top 5 |
-|---|---|
-| late_night_focus | Focus Flow (0.99), Midnight Coding (0.88), Library Rain (0.87), Coffee Shop Stories (0.76), Spacewalk Thoughts (0.72) |
-| hip_hop_head | Concrete Kingdom (1.00), Ruff Ryders' Anthem (0.77), No Role Modelz (0.74), HUMBLE. (0.71), Velvet Hours (0.60) |
-| pop_happy | Sunrise City (0.99), Rooftop Lights (0.87), Gym Hero (0.75), Calle Sol (0.66), Bass Cathedral (0.63) |
-
-All three matched my expectations. The top song was an exact genre and mood match, and the list then moved outward through related genres (jazz and ambient for lofi, r&b for hip hop, indie pop for pop). The 1.00 and 0.99 top scores show that the profiles are fully satisfied only by one song each.
-
-**Edge cases: what surprised me.**
-
-- **Silent failures.** `"Lofi"` (capital L) and `"k-pop"` ran without errors but the genre weight was lost, and the lists were identical except for scores about 0.20 lower. The typo `"enrgy"` was ignored, so Gym Hero tied Sunrise City at a perfect 1.00 for a pop profile that asked for energy 0.9. An empty profile scored every song 0.00 and returned the songs in CSV order.
-- **Ties and inflated scores.** A `{"genre": "hip hop"}` profile put four hip hop songs tied at 1.00. A country/nostalgic profile scored 1.00 for Dust Road Home because only three features were active and all matched. Because weights are renormalized over the keys present, scores aren't comparable across profiles with different numbers of features.
-- **Genre is weaker than expected in conflicts.** For lofi + angry + energy 0.97, the top result was Iron Requiem (metal/angry, 0.70) and no lofi song appeared, so mood and numeric features outweighed genre. The impossible loud-and-acoustic rock profile still gave Storm Runner 0.81, with no signal that the request was contradictory.
-- **Genre can outrank emotional fit.** For pop + sad, the best result was a blues song (0.59), but a happy pop song (Sunrise City, 0.47) ranked #2 on genre alone.
-- **No validation.** Out-of-range values (energy 1.5, popularity 250) were accepted and simply zeroed those features' scores, and `"energy": "high"` crashed with a `TypeError`.
-
-**Simple comparisons.** I compared the `jazz + relaxed` profile (an exact match exists, so Coffee Shop Stories scored 1.00 and lofi songs followed at 0.67 via related-group credit) against the ungrouped `country + nostalgic` profile (an exact match scored 1.00, but #2 and #3 were sad and reflective songs from unrelated genres at 0.43 and 0.41). This showed how much the hand-coded related groups shape what appears after the first result.
-
-I did not compute numeric metrics; evaluation was manual inspection of the ranked lists and the explanations.
+**What's missing:** no release year, language or lyrics. No lofi genre (`study` is the closest). Spotify's `r&b` label mostly holds oldies and drill, so modern R&B is reached through `soul`.
 
 ---
 
-## 8. Future Work  
+## 5. Strengths
 
-**Input edge-case handling.** Lowercase and trim genre and mood inputs, warn on unknown keys (for example, `enrgy`) and unknown genres or moods, clamp numeric targets to their valid ranges, and reject non-numeric values with a clear message instead of crashing. The empty profile should return an error instead of 5 songs scored 0.00.
-
-**Diversity.** Re-rank the top results so no more than 2 of 5 share a genre, and cap repeat artists. Lowering the combined 40% genre and mood weight would also let adjacent styles surface more often. Break ties with a secondary signal (such as popularity) instead of CSV order.
-
-**A bigger and better catalog.** Adding several songs per genre, more sub-genres and languages, and measured audio features instead of hand-written ones will increase accuracy. Consequently, a larger catalog will also require the `heapq.nlargest` version noted in the code comments to pay off in future versions.
-
-**Better related-genre logic.** Replace the hand-made groups with similarity learned from the data (for example, distance between songs' numeric traits), and add the missing families for country, folk, blues, classical, world and reggaeton.
-
-**Better explanations.** Report *why not* as well as why: say which traits missed ("energy far from target") and flag when a score is inflated because only a few features were supplied. Show scores on a comparable scale across profiles with different numbers of features.
-
-**More complex tastes.** Let a user list several favorite genres or moods, give each trait its own importance, or describe contexts (studying versus working out) that switch profiles. Long term, learn from skips and replays instead of a one-time profile.
+- **Explainable picks.** Every artist comes with the song that earned their rank and a per-trait breakdown ("genre match (metal) +0.20; mood match (aggressive) +0.20; ...").
+- **Useful output, not just a list.** The pipeline skips artists without shows, so `festival_edm` returned Alesso, Tiësto and James Hype after skipping four artists with no shows in the next year.
+- **Fails loudly instead of silently.** The VibeMatcher typos that ran without warning (`"Lofi"`, `"enrgy"`, `"k-pop"`) are now rejected with a clear message.
+- **Catches wrong artists.** In a live run, Spotify's closest match for "Magn Us" was *Magnus Ferrell*. The output guardrail dropped it instead of showing the wrong artist's link.
+- **Reliable under failure.** Rate limits, timeouts and missing keys produce readable errors, and the app keeps working in demo mode.
+- **Profiles are distinct.** A test checks that no two profiles share more than one top artist.
 
 ---
 
-## 9. Personal Reflection  
+## 6. Limitations and Bias
 
-A few sentences about your experience.  
+1. **Popularity and region bias.** The catalog keeps only songs with popularity of at least 40, and SeatGeek mostly covers large North American acts. Niche and international artists are under-represented, and some profiles find no shows at all: none of `hip_hop_head`'s top 10 artists had SeatGeek shows in the next year.
+2. **Genre and mood still dominate (40% of the score).** Staying in the user's stated genre is the safest way to rank high. There is no diversity or novelty term, so results rarely leave the declared taste.
+3. **Mood is my own label.** It comes from Spotify's valence and energy estimates with cut points I chose, so it can mislabel songs (no hip hop song in the catalog is tagged aggressive).
+4. **Related-group credit is hand-coded.** `RELATED_GENRES` and `RELATED_MOODS` decide which near-misses get partial credit, so some genres get a soft landing and others don't.
+5. **"Best song" ranking can mislead.** An artist can rank highly on one song that's unusual for them. Showing the matching song makes this visible but doesn't fix it.
+6. **Agent output is less guarded.** In `--agent` mode the final answer is free text from Gemini and isn't filtered by the Spotify identity check.
+7. **Link checks are shallow.** The evaluation confirms links are well formed and came from the API, but doesn't open them. SeatGeek sometimes lists a show under another act on the bill (Alesso's Dec 31 show is listed under Post Malone).
 
-Prompts:  
+---
 
-- What you learned about recommender systems  
+## 7. Evaluation
 
-**What I learned.** I learned how complex the logic for recommender systems actually are. I don't think that it's something that I actually took into account. Especially the layer where the system from other users' behavior and preferences. I also learned more about the mathematical operations and algorithms that go into analyzing and computing recommendations. 
+**Automated tests.** 122 tests, none using the network, cover scoring, the dataset, artist ranking, tool fallbacks (status codes, key redaction, 429 retry, a hung tool), the pipeline and agent loop (with a scripted fake Gemini client), every guardrail message, and the Streamlit app in demo mode.
 
-- Something unexpected or interesting you discovered 
-**Interesting discoveries**  I took an AI cohort class and we covered the topic of decision matrices when trying to produce efficient/accurate decisions with logic, and I found it interesting and cool that the same decision matrices concept essentially can be applied here in this lab as well. 
+**Evaluation script.** `python3 -m src.evaluate` runs 4 profiles through the full pipeline and checks 5 things for each (valid profile, artists found, events returned, links well formed, every artist verified on Spotify), then runs 12 guardrail cases.
 
-- How this changed the way you think about music recommendation apps  
-**What changed my thinking** I definitely have a more thorough understanding of how music recommendation works and I have a lot more appreciation for the developers who came up with the systems and algorithms lol. I've also realized that recommendations can be rather simple or complex, it essentially just mathematical algorithms when you boil it down.x
+- Live run (2026-11-15): **31/32 checks passed.** The one failure is real: `hip_hop_head` found no SeatGeek shows, so the pipeline fell back to its top 3 artists without concerts.
+- Offline run with sample data: 32/32.
+
+**Pipeline vs agent** (`festival_edm`, 2026-11-15). Both returned the same 3 artists. The pipeline made 7 SeatGeek checks in about 10 s. The agent made 18 tool calls in about 43 s, because it checked artists in batches of five.
+
+**Lessons carried over from VibeMatcher.** On the 23-song catalog I ran 3 realistic profiles and 12 adversarial ones:
+- Realistic profiles put an exact genre-and-mood match first (0.99 to 1.00), then moved outward through related genres.
+- Changing weights (genre from 0.10 to 0.40, removing tempo and valence) never changed any profile's #1 song. With only 23 songs, there wasn't much to rank.
+- Wrong-case labels, unknown labels, typo'd keys and an empty profile all ran without warning and gave worse results. A genre-only profile produced four-way ties at 1.00, and `"energy": "high"` crashed. These findings became Concert Finder's input guardrails.
+
+---
+
+## 8. Future Work
+
+- **Ticket and resale price tracker.** Let users favorite a suggested concert, then track its ticket and resale prices over time. The platform would alert them when prices drop and suggest the best time to buy, based on how the price has moved so far. This would extend the existing new-show alerts (`src/alerts.py`), which already remember what each profile has seen.
+- **Diversity.** Re-rank so no more than 2 of the top results share a genre, and lower the combined 40% genre and mood weight so adjacent styles surface more often.
+- **Wider concert coverage.** Add a second event source (for example, Bandsintown or Songkick) to cover artists and regions SeatGeek misses, and widen the catalog beyond popularity 40.
+- **Learned similarity.** Replace the hand-made related groups with similarity learned from the data, and use measured mood instead of fixed cut points.
+- **Better explanations.** Say why an artist *didn't* match ("energy far from target"), not just why they did.
+- **Guard the agent too.** Run the Spotify identity check on the agent's final answer, and check that ticket links actually resolve.
+- **Richer tastes.** Allow several favorite genres or moods, location-based defaults, and learning from which shows a user clicks or saves.
+
+---
+
+## 9. Personal Reflection
+
+**What I learned.** I learned how complex the logic for recommender systems actually is. I don't think it's something I had taken into account before, especially the layer where the system learns from other users' behavior and preferences. I also learned more about the mathematical operations and algorithms that go into analyzing and computing recommendations.
+
+**Interesting discoveries.** I took an AI cohort class and we covered decision matrices for making efficient, accurate decisions with logic. I found it interesting and cool that the same decision-matrix concept can be applied in this project as well.
+
+**What changed my thinking.** I have a more thorough understanding of how music recommendation works, and a lot more appreciation for the developers who came up with these systems and algorithms lol. I've also realized that recommendations can be simple or complex, but when you boil it down it's essentially mathematical algorithms.
+
+**Building Concert Finder.** Turning VibeMatcher into Concert Finder taught me that the scoring math was the easy part. Most of the work went into dealing with real data and real APIs. I had to switch from Ticketmaster to SeatGeek, I found that Spotify's development mode blocks the top-tracks endpoint, and I learned that a lot of big touring artists have no shows listed at all. A recommendation is only useful if the user can actually do something with it, which is why the pipeline skips artists without upcoming shows instead of just showing the top 3.
+
+**Guardrails matter more than I expected.** The silent failures I found in VibeMatcher (typos and wrong capitalization running without any warning) shaped how I built Concert Finder. The output check also caught a real mistake during a live run, when Spotify matched "Magn Us" to a completely different artist. Without that check, the app would have confidently shown the wrong person's link.
+
+**Pipeline vs agent.** Building both a fixed pipeline and a Gemini agent showed me that an AI agent isn't automatically better. Both found the same artists, but the agent made 18 tool calls, while the pipeline needed only 7 SeatGeek checks. The agent also took about 43 seconds instead of 10. The agent is more flexible, but for a task with clear steps, the fixed pipeline was faster and easier to test.

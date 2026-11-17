@@ -226,6 +226,7 @@ class AgentRun:
     final: str = ""
     stop_reason: str = ""
     error: Optional[str] = None
+    fallback_reason: Optional[str] = None
 
     @property
     def tool_calls(self) -> int:
@@ -236,7 +237,35 @@ def _make_client():
     from google import genai
     from src.tool_utils import require_key
 
-    return genai.Client(api_key=require_key("Gemini", config.GEMINI_API_KEY, "GEMINI_API_KEY"))
+    from google.genai import types
+
+    return genai.Client(
+        api_key=require_key("Gemini", config.GEMINI_API_KEY, "GEMINI_API_KEY"),
+        http_options=types.HttpOptions(timeout=config.GEMINI_TIMEOUT_SECONDS * 1000),
+    )
+
+
+def _is_overloaded(e: Exception) -> bool:
+    """True for errors worth retrying on another model: 503/504 or a client-side timeout."""
+    if getattr(e, "code", None) in (503, 504):
+        return True
+    return "timeout" in type(e).__name__.lower() or "timed out" in str(e).lower()
+
+
+def _generate(client, run, contents, gen_config):
+    """
+    Calls Gemini with run.model. If that model is overloaded or times out,
+    switches the rest of the run to config.GEMINI_FALLBACK_MODEL (once).
+    """
+    try:
+        return client.models.generate_content(model=run.model, contents=contents, config=gen_config)
+    except Exception as e:  # noqa: BLE001 - re-raised unless we can fall back
+        fallback = config.GEMINI_FALLBACK_MODEL
+        if not fallback or run.model == fallback or not _is_overloaded(e):
+            raise
+        run.fallback_reason = f"{run.model} unavailable ({_describe_error(e)}); switched to {fallback}"
+        run.model = fallback
+        return client.models.generate_content(model=run.model, contents=contents, config=gen_config)
 
 
 def _generation_config(client):
@@ -280,7 +309,7 @@ def run_agent(
         contents = [types.Content(role="user", parts=[types.Part(text=user_prompt(profile, city, state))])]
 
         for number in range(1, max_steps + 1):
-            response = client.models.generate_content(model=model, contents=contents, config=gen_config)
+            response = _generate(client, run, contents, gen_config)
             candidate = (response.candidates or [None])[0]
             if candidate is None or candidate.content is None:
                 run.stop_reason = "model returned no content"
@@ -354,6 +383,8 @@ def format_trace(run: AgentRun) -> str:
         f"- Model turns: {len(run.steps)}, tool calls: {run.tool_calls}",
         f"- Stopped: {run.stop_reason or 'unknown'}",
     ]
+    if run.fallback_reason:
+        lines.append(f"- Fallback: {run.fallback_reason}")
     if run.error:
         lines.append(f"- Error: {run.error}")
     lines += ["", "**Prompt:** " + user_prompt(run.profile, run.city, run.state), ""]

@@ -4,7 +4,11 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-GEMINI_MODEL = "gemini-3.5-flash"
+# Override either one in .env, e.g. GEMINI_MODEL=gemini-3.5-flash-lite
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+# Used when GEMINI_MODEL is overloaded (503) or times out (504).
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+GEMINI_TIMEOUT_SECONDS = 60  # per request; without it a stuck call hangs the app
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
