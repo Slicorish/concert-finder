@@ -12,7 +12,9 @@ Demo mode uses the sample data in src/fakes.py, so the app works without API
 keys. It turns on by default when the keys aren't set.
 """
 
+import base64
 import re
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -29,6 +31,38 @@ MAX_SETLIST_SONGS = 10
 STATE_RE = re.compile(r"^[A-Za-z]{2}$")
 
 st.set_page_config(page_title="Concert Finder", page_icon="🎵", layout="wide")
+
+BACKGROUND_IMAGE = Path(__file__).parent / "assets" / "background.jpg"
+
+
+def set_background(image_path: Path) -> None:
+    """Full-page background image with a dark panel behind the content for readability."""
+    if not image_path.exists():
+        return
+    data = base64.b64encode(image_path.read_bytes()).decode()
+    st.markdown(f"""
+        <style>
+        .stApp {{
+            background-image: url("data:image/jpeg;base64,{data}");
+            background-size: cover;
+            background-position: center;
+            background-attachment: fixed;
+        }}
+        header[data-testid="stHeader"] {{ background: transparent; }}
+        .block-container {{
+            background-color: rgba(10, 10, 20, 0.72);
+            border-radius: 14px;
+            padding: 2rem 2.5rem;
+            margin-top: 2rem;
+        }}
+        .stApp, .stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h3 {{
+            color: #f2f2f7;
+        }}
+        </style>
+    """, unsafe_allow_html=True)
+
+
+set_background(BACKGROUND_IMAGE)
 
 
 def keys_configured() -> bool:

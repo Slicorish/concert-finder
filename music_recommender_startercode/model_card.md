@@ -1,4 +1,4 @@
-# 🎧 Model Card: Music Recommender Simulation
+# 🎧 Model Card: Music Recommender Simulation to Concert Finder and Setlist Suggester 
 
 ## 1. Model Name  
 

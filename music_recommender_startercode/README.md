@@ -1,4 +1,4 @@
-# 🎵 Music Recommender Simulation
+# 🎵 Music Recommender Simulation to Final Project Extension
 
 ## Project Summary
 
@@ -440,7 +440,7 @@ python3 -m src.evaluate --profiles late_night_focus --out logs/x.md
 **Limits:** "links valid" checks that each link is well formed for its service and came from that service's API. It does not open the link. The Spotify guardrail covers the pipeline only. The agent's final answer is free text written by Gemini, so it isn't filtered the same way.
 - Tests: `tests/test_guardrails.py` (39 tests, no network) covers every rejection message, all 11 predefined profiles passing validation, drop-and-backfill, the no-shows fallback with an unverified artist, Spotify being down, the CLI exit code, and the offline evaluation passing.
 
-## Web App (Streamlit)
+## Phase 6: Web App (Streamlit)
 
 ```bash
 streamlit run app.py
