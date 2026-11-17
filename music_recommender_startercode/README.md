@@ -4,7 +4,7 @@
 
 **The original project: VibeMatcher 1.0.** VibeMatcher is a content-based music recommender that runs from the command line. You describe your taste as a profile: a favorite genre, a favorite mood, and target values for numeric traits such as energy, valence and tempo. It then scores every song in a small hand-built catalog (23 songs) by how closely the song matches that profile. Each song gets a weighted score from 0 to 1, a related genre or mood earns partial credit, and the top 5 songs are printed with the reasons behind each score. The weights are hand-picked, so every result can be explained. The system doesn't learn from listening history.
 
-**The extension: Concert Finder.** Concert Finder turns those song scores into a concert-planning tool. Pick a taste profile and, optionally, a city. Concert Finder recommends artists and shows each one's upcoming shows with ticket links, a Spotify link with top tracks, and their most recent setlist. The changes from VibeMatcher are:
+**The extension: Concert Finder.** Concert Finder turns those song scores into a concert-planning tool. Pick a taste profile and, optionally, a ZIP code and radius (or a city). Concert Finder recommends artists and shows each one's upcoming shows with ticket links, a Spotify link with top tracks, and their most recent setlist. The changes from VibeMatcher are:
 
 | Area | VibeMatcher 1.0 | Concert Finder |
 |---|---|---|
@@ -49,6 +49,7 @@ Developed and tested on Python 3.14. Run every command from the `music_recommend
    | `SEATGEEK_CLIENT_ID` | platform.seatgeek.com (use the client **ID**, not the secret) | Upcoming shows and ticket links |
    | `SETLISTFM_API_KEY` | api.setlist.fm | Recent setlists |
    | `GEMINI_API_KEY` | aistudio.google.com | Only for `--agent` mode |
+   | `GEMINI_MODEL` (optional) | any Gemini model name, e.g. `gemini-3.5-flash-lite` | Which model the agent uses (default `gemini-3.5-flash`). Set this if the default model is overloaded. `GEMINI_FALLBACK_MODEL` (default `gemini-3.5-flash-lite`) sets the fallback the same way. |
 
    **No keys?** Add `--demo` to any CLI command. The web app also switches to demo mode on its own when the keys are missing. Demo mode uses the labeled sample data in `src/fakes.py`.
 
@@ -57,7 +58,8 @@ Developed and tested on Python 3.14. Run every command from the `music_recommend
    ```bash
    streamlit run app.py                                       # web app
    python3 -m src.main festival_edm                           # CLI: artists, shows, setlists, alerts
-   python3 -m src.main metalhead "Chicago" --state IL         # only shows near a city
+   python3 -m src.main pop_happy --zip 90012 --radius 30      # shows within 30 miles of a ZIP code
+   python3 -m src.main metalhead "Chicago" --state IL         # only shows in that exact city
    python3 -m src.main festival_edm --demo                    # sample data, no keys needed
    python3 -m src.main hip_hop_head --artists                 # top 5 artists only (no API calls)
    python3 -m src.main hip_hop_head --songs                   # the original VibeMatcher top-5 songs
@@ -70,7 +72,7 @@ Developed and tested on Python 3.14. Run every command from the `music_recommend
 5. **Test it.**
 
    ```bash
-   python3 -m pytest                       # 122 tests, no network or keys needed
+   python3 -m pytest                       # 127 tests, no network or keys needed
    python3 -m src.evaluate --offline       # reliability evaluation with sample data
    python3 -m src.evaluate                 # same evaluation against the live APIs
    ```
@@ -128,9 +130,9 @@ Skipped (checked, then moved on to the next artist):
    #6 Regard: no upcoming shows in the next year
 ```
 
-### `metalhead "Chicago" --state IL`, shows near a city
+### `metalhead "Chicago" --state IL`, shows in a city
 
-With a city given, the pipeline only counts shows near that city. It checked the top 10 artists and found 2 with Chicago shows.
+With a city given, the pipeline only counts shows at venues in that exact city. It checked the top 10 artists and found 2 with Chicago shows.
 
 ```
 ============================================================
@@ -211,6 +213,15 @@ Concert Finder checks data in two places. **Input guardrails** (`validate_profil
 | `pop_happy` (valid) | Accepted | Pipeline runs |
 
 If a profile has several problems, they are all listed in one error. The CLI prints them and exits with code 2.
+
+**Location checks** (`validate_postal_code()`) run before a ZIP code search:
+
+| Input | Behavior | Result |
+|---|---|---|
+| `--zip LA` | Rejected | `'LA' isn't a ZIP code. Use 5 digits, e.g. 90012 (or a Canadian postal code like M5V 3L9).` |
+| `--zip 90012 --radius 0` | Rejected | `radius must be a whole number of miles from 1 to 200, got 0` |
+| `--zip 90012 --agent` | Rejected | `--zip isn't supported with --agent (the agent searches by city name).` |
+| `state='C1'` (app, city search) | Rejected | `State must be a two-letter code like CA, got 'C1'.` |
 
 ### Output guardrail examples
 
@@ -327,8 +338,12 @@ Three tools look up live information about a recommended artist. Each one is a s
 | File | What it does |
 |---|---|
 | `src/pipeline.py` | Fixed path: rank every artist for the profile, then go down the ranking calling `get_events`. An artist with no shows (or a failed lookup) is skipped and the next one is tried, until 3 artists with shows are found or 10 have been checked. Spotify and setlist lookups then run in parallel for the kept artists. If nobody has shows, the top 3 are shown anyway with a note. `run_report()` is the shared entry point for the CLI and the web app. |
-| `src/agent.py` | Gemini (`GEMINI_MODEL` in `src/config.py`) with four tools: `recommend_artists_for_profile`, `find_concerts`, `get_setlist`, `get_top_tracks`. Automatic function calling is off; `run_agent()` runs the loop itself (max 15 model turns), so every step is logged to `logs/agent_traces.md`. |
+| `src/agent.py` | Gemini (`GEMINI_MODEL`, set in `.env` or defaulting to `gemini-3.5-flash` in `src/config.py`) with four tools: `recommend_artists_for_profile`, `find_concerts`, `get_setlist`, `get_top_tracks`. Automatic function calling is off; `run_agent()` runs the loop itself (max 15 model turns), so every step is logged to `logs/agent_traces.md`. Each Gemini request times out after 60 s. If the model is overloaded (503) or times out (504), the rest of the run switches to `GEMINI_FALLBACK_MODEL`, and the switch is noted in the trace and in the app. |
 | `src/alerts.py` | Remembers which events each profile has already been shown (`data/alerts_seen.json`, git-ignored) and reports only new ones. The first check for a profile reports every listed show. `python3 -m src.alerts hip_hop_head --city "Los Angeles"` runs the check on its own; `--reset` forgets a profile's history. |
+
+**Location search.** SeatGeek's city filter only matches venues in that exact city, so a "Los Angeles" search misses venues in Inglewood and Pasadena. `run_report()` also accepts `postal_code` and `range_mi` (default 50, max 200), which uses SeatGeek's ZIP code + radius search instead. With `pop_happy`, "Los Angeles, CA" found no shows for Olivia Rodrigo or Harry Styles, while ZIP 90012 within 30 miles found both (Intuit Dome in Inglewood and the Rose Bowl in Pasadena). The agent's `find_concerts` tool still searches by city only.
+
+**Gemini overload (2026-11-17).** `gemini-3.5-flash` returned `503 UNAVAILABLE` ("high demand") or hung until a 504 for every request, which froze the app with no timeout. That led to the per-request timeout, the fallback model and the `GEMINI_MODEL` setting. Failed agent runs are also no longer cached, so a retry makes a fresh call.
 
 **Pipeline vs agent** (`festival_edm`, no city, 2026-11-15): both returned Alesso, Tiësto and James Hype after skipping the same artists. The pipeline made 7 SeatGeek checks and took about 10s. The agent made 18 tool calls and took about 43s, because it checked artists in batches of five and so looked at ranks 8 to 10 after 3 artists with shows had already been found.
 
@@ -336,15 +351,15 @@ Three tools look up live information about a recommended artist. Each one is a s
 
 ### Web app (Phase 6)
 
-`streamlit run app.py`. Pick a taste profile and an optional city and state, then press **Find concerts**. Each recommended artist gets a card showing why they match, their upcoming shows with SeatGeek ticket links, a Spotify button and top tracks, and their recent setlist. Artists that were passed over are listed in a collapsed "Why … were skipped" section. The **Top artists** and **Top songs** tabs make no API calls, so they load instantly.
+`streamlit run app.py`. Pick a taste profile, choose where to search, then press **Find concerts**. **ZIP code + radius** (the default) includes nearby cities; **City name** matches only venues in that exact city. Each recommended artist gets a card showing why they match, their upcoming shows with SeatGeek ticket links, a Spotify button and top tracks, and their recent setlist. Artists that were passed over are listed in a collapsed "Why … were skipped" section. The **Top artists** and **Top songs** tabs make no API calls, so they load instantly.
 
 - **Demo mode** turns on automatically when the keys aren't set. Sample shows are labeled, and alerts aren't recorded.
-- **Gemini toggle** runs the agent instead of the fixed pipeline (about 45 s).
+- **Gemini toggle** runs the agent instead of the fixed pipeline (about 45 s). It's disabled for ZIP code searches.
 - Live results are cached for 15 minutes, so changing tabs doesn't call the APIs again.
 
 ### Tests
 
-122 tests, none of which use the network: `test_recommender.py` and `test_data.py` (scoring and dataset), `test_artists.py` (ranking and profiles), `test_tools.py` (fallbacks, status codes, key redaction, 429 retry, a hung tool), `test_phase4.py` (pipeline fallbacks, alerts, the agent loop with a scripted fake Gemini client), `test_guardrails.py` (every rejection message, drop-and-backfill, Spotify down, CLI exit code), and `test_app.py` (the Streamlit app driven in demo mode).
+127 tests, none of which use the network: `test_recommender.py` and `test_data.py` (scoring and dataset), `test_artists.py` (ranking and profiles), `test_tools.py` (fallbacks, status codes, key redaction, 429 retry, a hung tool), `test_phase4.py` (pipeline fallbacks, alerts, the agent loop with a scripted fake Gemini client), `test_guardrails.py` (every rejection message, ZIP code checks and search, drop-and-backfill, Spotify down, CLI exit code), and `test_app.py` (the Streamlit app driven in demo mode, with city and ZIP code searches). `test_phase4.py` also covers the Gemini fallback model.
 
 ---
 

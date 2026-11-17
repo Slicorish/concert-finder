@@ -166,3 +166,35 @@ def test_cli_demo_flag(capsys):
     main.main(["metalhead", "--demo", "--no-alerts"])
     out = capsys.readouterr().out
     assert "sample data, no API calls" in out and "SAMPLE DATA" in out
+
+
+# --- ZIP code search -----------------------------------------------------------
+
+def test_postal_code_validation():
+    from src.guardrails import validate_postal_code
+    assert validate_postal_code(" 90012 ") == "90012"
+    assert validate_postal_code("m5v 3l9") == "M5V 3L9"
+    for bad in ("LA", "9001", "900123", ""):
+        with pytest.raises(ValueError, match="isn't a ZIP code"):
+            validate_postal_code(bad)
+    with pytest.raises(ValueError, match="radius"):
+        validate_postal_code("90012", 0)
+
+
+def test_run_report_searches_by_zip(monkeypatch):
+    from src import concerts, pipeline
+    calls = []
+
+    def fake_get_events(artist, city=None, state=None, postal_code=None, range_mi=50):
+        calls.append((city, state, postal_code, range_mi))
+        return {"ok": True, "events": []}
+    monkeypatch.setattr(concerts, "get_events", fake_get_events)
+    offline = lambda *a, **k: {"spotify": {"ok": False, "error": "offline"},
+                                "setlist": {"ok": False, "error": "offline"}}
+    real_run = pipeline.run_pipeline
+    monkeypatch.setattr(pipeline, "run_pipeline", lambda *a, **k: real_run(*a, lookup_fn=offline, **k))
+    report = pipeline.run_report("pop_happy", "Los Angeles", "CA", check_new_shows=False,
+                                 postal_code="90012", range_mi=30)
+    assert calls and all(c == (None, None, "90012", 30) for c in calls)
+    assert report.result.location == "within 30 mi of 90012"
+    assert "no upcoming shows within 30 mi of 90012" in report.result.skipped[0].reason

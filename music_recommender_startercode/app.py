@@ -21,7 +21,7 @@ import streamlit as st
 
 from src import config
 from src.artists import recommend_artists
-from src.guardrails import ProfileError, validate_profile
+from src.guardrails import MAX_RANGE_MI, ProfileError, validate_postal_code, validate_profile
 from src.pipeline import DEFAULT_WANT, run_report
 from src.profiles import PROFILES, describe
 from src.recommender import load_catalog, recommend_songs
@@ -78,8 +78,9 @@ def catalog():
 # Live results are cached for 15 minutes so reruns (every click) don't call the
 # APIs again. Alerts are recorded once, on the first (uncached) run.
 @st.cache_data(ttl=900, show_spinner=False)
-def cached_report(profile, city, state, want, check_new_shows, demo):
-    return run_report(profile, city, state, want=want, check_new_shows=check_new_shows, demo=demo)
+def cached_report(profile, city, state, want, check_new_shows, demo, postal_code=None, range_mi=50):
+    return run_report(profile, city, state, want=want, check_new_shows=check_new_shows, demo=demo,
+                      postal_code=postal_code, range_mi=range_mi)
 
 
 class AgentFailed(Exception):
@@ -115,8 +116,17 @@ with st.sidebar:
         st.json(PROFILES[profile])
 
     st.header("📍 Where")
-    city = st.text_input("City (optional)", placeholder="e.g. Los Angeles").strip() or None
-    state = st.text_input("State (optional)", placeholder="e.g. CA", max_chars=2).strip().upper() or None
+    search_by = st.radio("Search by", ["ZIP code + radius", "City name"], horizontal=True,
+                         help="ZIP code search includes nearby cities (Inglewood and Pasadena for "
+                              "Los Angeles). City search only matches venues in that exact city.")
+    city = state = zip_code = None
+    radius = 50
+    if search_by == "City name":
+        city = st.text_input("City (optional)", placeholder="e.g. Los Angeles").strip() or None
+        state = st.text_input("State (optional)", placeholder="e.g. CA", max_chars=2).strip().upper() or None
+    else:
+        zip_code = st.text_input("ZIP code (optional)", placeholder="e.g. 90012", max_chars=7).strip() or None
+        radius = st.slider("Radius (miles)", 10, MAX_RANGE_MI, 50, step=10, disabled=not zip_code)
 
     st.header("⚙️ Options")
     want = st.slider("Artists with shows to find", 1, 5, DEFAULT_WANT)
@@ -125,8 +135,9 @@ with st.sidebar:
                      help="Uses made-up shows and links so the app runs without API keys.")
     if not has_keys and not demo:
         st.warning("API keys aren't set in .env, so live lookups will fail. Turn on demo mode.")
-    use_agent = st.toggle("Let Gemini choose the tool calls", value=False, disabled=demo,
-                          help="Slower (about 45 s). Not available in demo mode.")
+    use_agent = st.toggle("Let Gemini choose the tool calls", value=False, disabled=demo or bool(zip_code),
+                          help="Slower (about 45 s). Not available in demo mode or with a ZIP code "
+                               "search (the agent searches by city name).")
     alerts_on = st.toggle("Highlight new shows", value=True,
                           help="Flags shows you haven't seen before for this profile.")
 
@@ -144,6 +155,11 @@ except ProfileError as e:
     problems += e.problems
 if state and not STATE_RE.match(state):
     problems.append(f"State must be a two-letter code like CA, got {state!r}.")
+if zip_code:
+    try:
+        zip_code = validate_postal_code(zip_code, radius)
+    except ValueError as e:
+        problems.append(str(e))
 if state and not city:
     st.sidebar.info("Searching the whole state. Add a city to narrow it down.")
 if problems:
@@ -229,9 +245,15 @@ def show_setlist(sl):
 
 
 with tab_concerts:
-    where = ", ".join(p for p in (city, state) if p) or "anywhere"
-    run = st.button(f"Find concerts {('near ' + where) if city or state else ''}".strip(), type="primary")
-    key = (profile, city, state, want, alerts_on, demo, use_agent)
+    if zip_code:
+        where = f"within {radius} mi of {zip_code}"
+    elif city or state:
+        where = "near " + ", ".join(p for p in (city, state) if p)
+    else:
+        where = ""
+    run = st.button(f"Find concerts {where}".strip(), type="primary")
+    use_agent = use_agent and not zip_code
+    key = (profile, city, state, zip_code, radius, want, alerts_on, demo, use_agent)
     if run:
         st.session_state["last"] = key
     if st.session_state.get("last") != key:
@@ -253,7 +275,7 @@ with tab_concerts:
         msg = "Building sample results…" if demo else "Checking SeatGeek, Spotify and setlist.fm…"
         with st.spinner(msg):
             try:
-                report = cached_report(profile, city, state, want, alerts_on, demo)
+                report = cached_report(profile, city, state, want, alerts_on, demo, zip_code, radius)
             except ProfileError as e:  # also checked above; kept as a backstop
                 st.error(str(e))
                 st.stop()

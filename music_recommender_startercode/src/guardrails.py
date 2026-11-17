@@ -141,3 +141,25 @@ def check_spotify(artist: str, result: Dict) -> Optional[str]:
     if not SPOTIFY_ARTIST_URL.match(found.get("url") or ""):
         return f"not verified on Spotify (no valid artist link: {found.get('url')!r})"
     return None
+
+
+# --- Location ----------------------------------------------------------------
+
+_US_ZIP = re.compile(r"^\d{5}$")
+_CA_POSTAL = re.compile(r"^[A-Z]\d[A-Z] ?\d[A-Z]\d$")
+MAX_RANGE_MI = 200
+
+
+def validate_postal_code(postal_code: str, range_mi: int = 50) -> str:
+    """
+    Checks a ZIP code search before calling SeatGeek: a 5-digit US ZIP or a
+    Canadian postal code, and a radius from 1 to MAX_RANGE_MI miles. Returns
+    the cleaned code; raises ValueError with a readable message otherwise.
+    """
+    code = (postal_code or "").strip().upper()
+    if not (_US_ZIP.match(code) or _CA_POSTAL.match(code)):
+        raise ValueError(f"'{postal_code}' isn't a ZIP code. Use 5 digits, e.g. 90012 "
+                         "(or a Canadian postal code like M5V 3L9).")
+    if not isinstance(range_mi, int) or isinstance(range_mi, bool) or not 1 <= range_mi <= MAX_RANGE_MI:
+        raise ValueError(f"radius must be a whole number of miles from 1 to {MAX_RANGE_MI}, got {range_mi!r}")
+    return code

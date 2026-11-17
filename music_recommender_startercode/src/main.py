@@ -8,6 +8,7 @@ shown you before.
 
     python3 -m src.main hip_hop_head                      # shows anywhere
     python3 -m src.main hip_hop_head "Los Angeles" --state CA
+    python3 -m src.main pop_happy --zip 90012 --radius 30     # shows within 30 miles of a ZIP
     python3 -m src.main hip_hop_head "Los Angeles" --agent   # Gemini picks the tool calls
     python3 -m src.main hip_hop_head --songs              # Phase 1 top-5 songs
     python3 -m src.main hip_hop_head --artists            # Phase 2 top-5 artists
@@ -19,7 +20,7 @@ from typing import List, Optional
 
 from src.alerts import format_alerts
 from src.artists import recommend_artists
-from src.guardrails import ProfileError, validate_profile
+from src.guardrails import ProfileError, validate_postal_code, validate_profile
 from src.pipeline import DEFAULT_WANT, PipelineResult, run_report
 from src.profiles import PROFILES, describe  # noqa: F401 - PROFILES is re-exported for tests
 from src.recommender import SONGS_CSV, load_catalog, load_songs, recommend_songs  # noqa: F401 - re-exported for tests
@@ -159,6 +160,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
                         metavar="profile", help=f"one of: {', '.join(PROFILES)}")
     parser.add_argument("city", nargs="?", help='optional city to find shows near, e.g. "Los Angeles"')
     parser.add_argument("--state", help="optional two-letter US state, e.g. CA")
+    parser.add_argument("--zip", dest="postal_code",
+                        help="find shows near a ZIP code instead of an exact city name, e.g. 90012")
+    parser.add_argument("--radius", type=int, default=50, help="miles around --zip to search (default 50)")
     parser.add_argument("--want", type=int, default=DEFAULT_WANT, help="artists with shows to find (default 3)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--agent", action="store_true", help="let the Gemini agent choose the tool calls")
@@ -186,6 +190,15 @@ def main(argv: Optional[List[str]] = None) -> None:
     if args.artists:
         print_artists(user_prefs, songs)
         return
+    if args.postal_code:
+        try:
+            validate_postal_code(args.postal_code, args.radius)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            sys.exit(2)
+        if args.agent:
+            print("--zip isn't supported with --agent (the agent searches by city name).", file=sys.stderr)
+            sys.exit(2)
     if args.agent:
         from src.agent import TRACE_PATH, run_agent
 
@@ -198,7 +211,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     where = "sample data, no API calls" if args.demo else "checks SeatGeek, Spotify and setlist.fm"
     print(f"Finding artists and shows for {args.profile}... ({where})\n")
     report = run_report(args.profile, args.city, args.state, want=args.want,
-                        check_new_shows=not args.no_alerts, demo=args.demo)
+                        check_new_shows=not args.no_alerts, demo=args.demo,
+                        postal_code=args.postal_code, range_mi=args.radius)
     print(format_report(report.result, format_alerts(report.alerts) if report.alerts else None))
 
 if __name__ == "__main__":
