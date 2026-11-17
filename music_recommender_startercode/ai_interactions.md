@@ -1,74 +1,121 @@
-# AI Interactions Log
+# AI Interactions: Stretch Features
 
-> **Stretch features only.** Only fill in the sections that apply to stretch features you attempted. If you did not attempt a stretch feature, leave its section blank or delete it. This file is not required for the core project.
+This file documents the stretch features this project implements.
 
----
-
-## Running Log: AI Suggestions (Accepted / Rejected / Revised)
-
-| # | Phase | AI suggestion | Decision | Reason |
-|---|-------|---------------|----------|--------|
-| 1 | 0 | Use the `google-genai` SDK for Gemini | Accepted | It is the current SDK; installed 3.2.0 and a test call worked |
-| 2 | 0 | Spotify Redirect URI `http://127.0.0.1:8888/callback`, with only **Web API** checked | Accepted | Spotify rejects `localhost`; the project only needs search, not playback or mobile SDKs |
-| 3 | 0 | Spotify test snippet using `SpotifyClientCredentials()` with no arguments | Revised | It reads `SPOTIPY_*` env vars, but `.env` uses `SPOTIFY_*`, and it doesn't load `.env`. Changed to pass `client_id`/`client_secret` explicitly after `load_dotenv(".env")` |
-| 4 | 0 | Test Gemini with `gemini-2.5-flash` / `gemini-2.0-flash` | Rejected | Both returned 404 (retired). Listed available models and switched to `gemini-3.5-flash`, which returned `ok` |
-| 5 | 0 | Error message suggested `gemini-3.8-flash` | Rejected | It was not in my account's model list; used `gemini-3.5-flash` instead |
-| 6 | 0 | Sketch of `config.py` with a `# ...etc` placeholder | Revised | Review found a trailing comma making `GEMINI_MODEL` a tuple, and only 2 of 6 keys loaded. Fixed the comma, loaded all keys, and anchored `load_dotenv` to the project's `.env` path |
-| 7 | 0 | Move `.env` into the project folder and add `.env` / `.cache` to `.gitignore` | Accepted | `.env` was in the outer repo and not ignored, so keys could have been committed. Verified with `git check-ignore` |
-| 8 | 0 | Develop Ticketmaster against mock data (`get_events(artist)`) while the key is pending | Accepted | Approval is outside my control; the mock lets other phases proceed |
-| 9 | 0 | Use tickets.dev instead of the official Ticketmaster portal | Rejected (AI advised against) | Unverified third-party site; the official portal is developer.ticketmaster.com and issues the real key |
-| 10 | 0 | Spotify search call as the Phase 0 check | Blocked, then resolved in Phase 2 | Credentials are valid but the API returned 403: the app owner needs an active Premium subscription. Paused; decide on Premium vs. Kaggle-only data. Resolved in Phase 2 (row 14) |
-| 11 | 0 | Put a separate Gemini key in this project instead of reusing an old one | Accepted | Separate keys can be revoked independently and don't share quota |
-| 12 | 0 | setlist.fm test call that "timed out" | Diagnosed | Not an API problem: `curl` returned 200 in 0.4s. Slow `.venv` file loads made `import requests` take ~2 min. Second run: 200 in 1.3s |
-| 13 | 2 | After I switched from Ticketmaster to SeatGeek, rename `TICKETMASTER_API_KEY` to `SEATGEEK_API_KEY` in `config.py`, `.env.example` and the docs | Accepted | My Ticketmaster developer account was never approved, so I moved to SeatGeek's API. I had already renamed the key in `.env`, but `config.py` still read the old name and would have loaded `None`. Rows 8 and 9 are kept as a record; the mock `get_events(artist)` plan carries over to SeatGeek |
-| 14 | 2 | Keep the Spotify integration rather than relying on the Kaggle data alone | Accepted | I got access to a Spotify Premium account, which cleared the 403 from row 10, and Spotify API calls now work |
-| 15 | 3 | Get top tracks from Spotify's `/artists/{id}/top-tracks` endpoint | Revised | A live test returned 403 for this development-mode app. Kept one attempt, then fall back to a track search for `artist:"<name>"` filtered by artist ID. Also found that search rejects `limit` above 10 |
-| 16 | 3 | Query SeatGeek by performer ID instead of free text (the SeatGeek version of "attraction ID") | Accepted | `q=` search is fuzzy and returns other acts' events; performer ID only returns the artist's shows. Text search is kept as a fallback, filtered to events naming the artist |
-| 17 | 3 | The SeatGeek key returns 403 "Invalid client credentials" | Resolved | The stored value had the format of a SeatGeek client secret, not a client ID. I put the real client ID in `.env` as `SEATGEEK_CLIENT_ID`, and `config.py` now reads that name (the old `SEATGEEK_API_KEY` still works). Garth Brooks returned real shows matched by performer ID. Also added an opt-in `SEATGEEK_MOCK=1` (row 8's mock plan) |
-| 21 | 3 | SeatGeek live results: filter by date and tighten the text-search fallback | Accepted | A past show (Oct 21) came back, so requests now ask for future dates only. Text search for Coldplay returned "Candlelight" tribute shows, so the fallback now requires the artist in the performer list, not just the title |
-| 22 | 3 | Check SeatGeek coverage for every artist the 11 profiles recommend, since the goal is alerting on upcoming shows | Accepted | 16 of 54 had shows, but 3 were placeholder listings dated 2031–2032 (now excluded by a 12-month window) and Tiësto was missed because SeatGeek spells it "Tiesto" (now matched accent-insensitively). After the fixes: 14 of 54 |
-| 18 | 3 | Playlist fallback for setlists: take Spotify's top playlist results | Revised | Live test for an obscure artist returned unrelated Deftones and loathe playlists. Now only playlists whose name contains the artist are kept |
-| 19 | 3 | Space setlist.fm requests 0.6s apart (its documented ~2 req/s) | Revised | Still got a 429 live. Moved to 1s spacing with one retry after 2s |
-| 20 | 3 | Resale search as a separate Gemini call with only `google_search` | Built, then removed | This key returns 429 RESOURCE_EXHAUSTED for grounded calls (plain calls work), so I dropped the resale search from Phase 3 rather than ship a tool that always fails |
-
-**Still open:** Nothing. Spotify works with a Premium account (row 14), and SeatGeek replaced Ticketmaster after the Ticketmaster developer account was never approved (row 13). Later phases will link to `logs/agent_traces.md`.
+| Stretch feature | Status | Where |
+|---|---|---|
+| Agentic Workflow Enhancement | Implemented | `src/agent.py`, traces in [`logs/agent_traces.md`](logs/agent_traces.md) |
+| Test Harness or Evaluation Script | Implemented | `src/evaluate.py`, reports in [`logs/`](logs/) |
+| RAG Enhancement | Not attempted | |
+| Fine-Tuning or Specialization | Not attempted | |
 
 ---
 
-## Agentic Workflow (SF8)
+## Agentic Workflow Enhancement
 
-> Document your experience using an AI agent (e.g., Cursor Agent, Claude, Copilot) to make multi-step changes autonomously.
+### What the agent does
 
-**What task did you give the agent?**
+`src/agent.py` does the same job as the fixed pipeline (`src/pipeline.py`), except that a Gemini model (`gemini-3.5-flash`) decides which tools to call and in what order. The job is to find 3 recommended artists who have upcoming shows, then collect each one's setlist and Spotify top tracks.
 
-<!-- Describe the goal you asked the agent to accomplish -->
+```bash
+python3 -m src.main festival_edm --agent
+python3 -m src.agent hip_hop_head --city "Los Angeles"
+```
 
-**Prompts used:**
+**Tools the model can call.** Each tool is a typed Python function with a Google-style docstring, which the SDK turns into a function declaration. Every tool returns a dict and never raises an error, so a failed lookup comes back to the model as data it can reason about.
 
-<!-- Paste the key prompts you gave the agent -->
+| Tool | Purpose |
+|---|---|
+| `recommend_artists_for_profile(profile, start, count)` | Ranked artists for the profile. Calling it again with a larger `start` pages further down the ranking. Returns the guardrail error if the profile is invalid. |
+| `find_concerts(artist, city, state)` | SeatGeek upcoming shows |
+| `get_setlist(artist)` | Most recent setlist.fm setlist with Spotify song links |
+| `get_top_tracks(artist)` | Spotify artist link and top tracks |
 
-**What did the agent generate or change?**
+**Decision-making chain.** The system instruction gives the model a plan, but the model makes the decisions:
+1. Rank the artists.
+2. Check shows in rank order.
+3. Skip any artist with no shows, and fetch more artists if it runs out.
+4. Stop at 3 artists with shows or 10 checked.
+5. Enrich the chosen artists with setlists and top tracks.
+6. Fall back to setlists alone if no artist has shows.
 
-<!-- List the files edited, code generated, or commands run -->
+Before each set of tool calls, it must write a sentence saying what it is about to do and why. It may only use URLs that appear in tool results.
 
-**What did you verify or fix manually?**
+**Loop control.** Automatic function calling is turned off, and `run_agent()` runs the loop itself: send the conversation, run every tool call the model asks for, return the results, and repeat. This gives a hard limit of 15 model turns, handles unknown tool names and API errors cleanly, and lets every step be logged. Thinking is enabled (`include_thoughts=True`), so the model's thought summaries are captured too.
 
-<!-- Describe anything the agent got wrong or that required human review -->
+### Where the reasoning traces are saved
+
+Every run is appended to **[`logs/agent_traces.md`](logs/agent_traces.md)**, which is committed to the repo. Each run records:
+- the prompt
+- the model's thought summary and visible reasoning for each turn
+- every tool call with its arguments, status and duration
+- a trimmed copy of each tool result
+- the final answer
+
+### Example decision chain from the trace
+
+Run from 2026-11-15, `festival_edm`, shows anywhere: 6 model turns and 18 tool calls. Each row summarizes one turn from the trace:
+
+| Turn | Model's reasoning (quoted from the trace) | Tool calls | Outcome |
+|---|---|---|---|
+| 1 | "I will start by recommending top artists for the 'festival_edm' taste profile to find matching artists." | `recommend_artists_for_profile` | Ranks 1–5: Alesso, Joel Corry, Riton, Tiësto, MEDUZA |
+| 2 | "I will now search for upcoming concerts for the top ranked artists in order..." | `find_concerts` × 5 | Alesso and Tiësto have shows; the other 3 don't |
+| 3 | "Since Joel Corry, Riton, and MEDUZA have no upcoming shows, I will fetch the next 5 artists from the recommendation ranking to find a third artist with scheduled concerts." | `recommend_artists_for_profile(start=5, count=5)` | Ranks 6–10 |
+| 4 | "I will check upcoming concerts for Regard, James Hype, Marshall Jefferson, Majestic, and Inner City to find a third artist with shows." | `find_concerts` × 5 | James Hype has shows |
+| 5 | Thought summary: "We've got our list of artists with confirmed shows: Alesso, Tiësto, and James Hype. Now, let's refocus on ... step 3" | `get_setlist` × 3, `get_top_tracks` × 3 | Setlists and Spotify links for the 3 artists |
+| 6 | Checks each artist's match reason and links before answering | none | Final answer: 3 artists with shows, ticket links and setlists, plus the skipped artists and why |
+
+### What the trace showed
+
+- **The agent made the same choices as the fixed pipeline.** Both picked Alesso, Tiësto and James Hype and skipped the same artists. This shows the model followed the decision chain correctly.
+- **It was less efficient.** The agent made 18 tool calls in about 43 s, while the pipeline needed about 10 s and 7 SeatGeek checks. The trace explains why: in turn 4 the agent checked ranks 6–10 in one batch, so it checked ranks 8–10 even though James Hype (rank 7) already gave it a third artist. A fixed loop stops at the first success, but the model planned in batches of five.
+- **Limit:** the output guardrail that checks each artist against Spotify (see README) applies to the pipeline. The agent's final answer is free text, so it is guided by the "only use URLs from tool results" instruction rather than filtered by code.
+
+Tests: `tests/test_phase4.py` runs the agent loop against a scripted fake Gemini client (no network). It covers trace file writing, unknown tool names, the step limit and API errors.
 
 ---
 
-## Design Pattern (SF10)
+## Test Harness / Evaluation Script
 
-> Document how AI helped you choose or implement a design pattern.
+### What the script does
 
-**Which design pattern did you use?**
+`src/evaluate.py` runs the system on predefined inputs and prints a pass/fail summary. It exits with code 0 only if every check passes.
 
-<!-- e.g., Strategy, Factory, Observer, etc. -->
+```bash
+python3 -m src.evaluate                  # live APIs
+python3 -m src.evaluate --offline        # sample data, no API keys needed
+python3 -m src.evaluate --profiles late_night_focus --out logs/x.md
+```
 
-**How did AI help you brainstorm or implement it?**
+**Predefined inputs:**
+- **4 taste profiles** run through the full pipeline (`hip_hop_head`, `pop_happy`, `metalhead`, `sad_songwriter`). Each profile is scored on 5 checks: profile valid, artists found, events returned, links valid, Spotify verified.
+- **9 input guardrail cases.** One valid profile, a typo'd genre, an unknown mood, an out-of-range energy, popularity on the wrong scale, a string where a number belongs, a missing key, a typo'd key, and a list instead of a dict.
+- **3 output guardrail cases.** The #1 artist is not found on Spotify, only fuzzy-matched, or Spotify is down. In each case the script checks that the artist is dropped and replaced with the next one.
 
-<!-- Describe the conversation or suggestions that led to your decision -->
+### Results
 
-**How does the pattern appear in your final code?**
+| Run | Score | Report |
+|---|---|---|
+| Live APIs, 2026-11-15 | **31/32** | [`logs/phase5_eval_live.md`](logs/phase5_eval_live.md) |
+| Live APIs, `late_night_focus`, 2026-11-15 | **16/17** (no shows found; shows the Spotify guardrail on real data) | [`logs/phase5_eval_live_late_night.md`](logs/phase5_eval_live_late_night.md) |
+| Offline (sample data), 2026-11-15, re-run 2026-11-16 | **32/32** | [`logs/phase5_eval_offline.md`](logs/phase5_eval_offline.md) |
 
-<!-- Point to the relevant class or method -->
+Summary printed by the live run:
+
+```
+| profile        | profile valid | artists found | events returned | links valid | spotify verified |
+| hip_hop_head   | PASS          | PASS          | FAIL            | PASS        | PASS             |
+| pop_happy      | PASS          | PASS          | PASS            | PASS        | PASS             |
+| metalhead      | PASS          | PASS          | PASS            | PASS        | PASS             |
+| sad_songwriter | PASS          | PASS          | PASS            | PASS        | PASS             |
+
+Summary: 31/32 checks passed (4 profiles, 12 guardrail examples).
+```
+
+### What the evaluation caught
+
+- **The one live FAIL is a real data gap, not a bug.** None of `hip_hop_head`'s top 10 artists had SeatGeek shows in the next year, so the pipeline fell back to showing its top 3 artists without concerts, as designed.
+- **It found a gap in the first version of the validator.** `popularity: 0.85` (a 0–1 value on a 0–100 scale) fell inside the allowed range and was accepted. Popularity now has to be a whole number, and the error message suggests 85.
+- **The output guardrail triggered on real data.** In `late_night_focus`, "Magn Us" resolved to *Magnus Ferrell* on Spotify and "Von Von Bon" to *King Von*. Before the guardrail, these were shown with the wrong artist's link. Now they are skipped and the next artists are shown.
+
+Tests: `tests/test_guardrails.py` includes a test that runs the offline evaluation and requires it to pass.
